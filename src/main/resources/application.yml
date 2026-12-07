@@ -1,0 +1,92 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: procure-mate
+  threads:
+    virtual:
+      enabled: true
+
+  # ---------- MySQL：业务主库（标准键，由 Boot 自动装配 JPA / Flyway）----------
+  datasource:
+    url: jdbc:mysql://localhost:3306/procuremate?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&rewriteBatchedStatements=true
+    username: ${DB_USER:pm}
+    password: ${DB_PASSWORD:pm123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  # 说明：JPA / Flyway / 连接池均在 DatabaseConfig 中手工装配，
+  # 因此这里不再出现 spring.jpa.* 与 spring.flyway.* 配置项。
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 12MB
+
+  # ---------- AI ----------
+  ai:
+    openai:
+      base-url: ${AI_BASE_URL:https://api.deepseek.com}
+      api-key: ${AI_API_KEY:sk-placeholder}
+      chat:
+        options:
+          model: ${AI_CHAT_MODEL:deepseek-chat}
+          temperature: 0.2
+          max-tokens: 2048
+      embedding:
+        options:
+          model: ${AI_EMBEDDING_MODEL:bge-m3}
+
+# ---------- PostgreSQL：向量派生库（独立前缀，仅 JdbcTemplate 使用）----------
+pgvector:
+  url: jdbc:postgresql://localhost:5432/procuremate_vec
+  username: ${PG_USER:pmvec}
+  password: ${PG_PASSWORD:pmvec123456}
+  driver-class-name: org.postgresql.Driver
+  maximum-pool-size: 6
+  connection-timeout: 3000
+  dimensions: 1024
+  schema-location: classpath:pg/schema-pg.sql
+  init-on-startup: true
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-in-prod-please-32bytes-min}
+    expire-seconds: 28800
+  storage:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_AK:minioadmin}
+    secret-key: ${MINIO_SK:minioadmin}
+    bucket: procure-mate
+  cors:
+    allowed-origins: http://localhost:5173
+
+ai:
+  feature:
+    enabled: true
+  limits:
+    timeout-ms: 30000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO
+    com.procuremate: DEBUG
+    org.springframework.ai: INFO
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%X{traceId}] %-5level %logger{36} - %msg%n"

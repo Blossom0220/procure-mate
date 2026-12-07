@@ -1,0 +1,32 @@
+# DECISIONS · 实现决策记录
+
+> 规则：文档未覆盖的细节，选**最小实现**并在此追加一行。格式固定四列，按时间倒序（最新在上）。
+> 不要删除历史条目——被推翻的决策标注「已废弃」并说明原因。
+
+| 日期 | 问题 | 选择 | 理由 |
+|---|---|---|---|
+| 2026-12-07 | V2 造数脚本怎么维护 | 由 `tools/seed/generate_seed.py` 以固定随机种子生成 SQL | 900+ 行手写易错；固定种子保证重复生成一致，便于评审与调数 |
+| 2026-12-07 | 20 份知识库 PDF 是否放进 V2 | 不放，推迟到 S4 | PDF 需要真实文件 + MinIO 上传 + 解析入库，属于 KB 功能；S1 验收不依赖知识库 |
+| 2026-12-07 | MinIO 官方镜像从 Docker Hub 下架（`minio/minio` 拉取失败） | compose 改用 `ghcr.io/coollabsio/minio:latest`（官方二进制 RELEASE.2025-10-15 的自动构建） | 保留 MinIO 的 S3 兼容与 console 行为，`minio` SDK 无需改动；镜像内容与官方一致 |
+| 2026-12-07 | Docker Hub 在本机网络不可达 | 配置 registry 镜像 `docker.m.daocloud.io` / `docker.1ms.run` / `hub.rat.dev`（`~/.docker/daemon.json`） | 直连 `registry-1.docker.io` 超时；镜像加速后 mysql/pgvector/minio 均可拉取 |
+| 2026-12-07 | 本地开发依赖怎么跑 | 全部走 `docker compose`（MySQL 8.4 / pgvector:pg16 / MinIO）；本机原有 MySQL 8.4 已卸载清理，数据备份在 `D:\DevCache\mysql-backup-20261207-1635.zip` | 与交付形态一致，3306/5432/9000 端口独占，避免本机服务与容器混用 |
+| 2026-12-07 | 镜像与依赖缓存放哪 | Docker Desktop 装到 `D:\dev\docker`，镜像/卷数据目录 `D:\DevCache\docker\data`；Maven 本地仓库 `D:\dev\maven\repo`（阿里云镜像） | C 盘空间紧张，镜像、依赖、数据全部落 D 盘 |
+| 2026-12-07 | 数据库选型：纯 PG 还是 MySQL + PG | MySQL 8 业务主库 + PG 向量派生库 | 市场适配性（国内企业以 MySQL 为主）；PG 只承担 pgvector 检索，定位为可丢弃的派生索引，不引入跨库事务 |
+| 2026-12-07 | 是否使用 `spring-ai-starter-vector-store-pgvector` | 不用，自实现 `PgVectorStore` | 该 starter 自动配置 `DataSource` 与 JPA 冲突，与双数据源不兼容；自实现约 150 行，且能控制过滤算子范围 |
+| 2026-12-07 | 物料历史价格的数据来源 | 从 `po_line` 聚合，不建独立价格历史表 | 避免冗余数据源；历史 PO 本身就是价格事实，造数时生成 60 张历史 PO 即可 |
+| 2026-12-07 | 比价推荐由谁决定中标供应商 | 代码算加权分，模型只生成推荐理由 | 避免模型输出不可复现的决策；`supplierCode` 以代码结果为准，模型返回不一致时丢弃 |
+| 2026-12-07 | 中间件引入方式 | 全部做成可插拔增强，各有 `enabled` 开关 | 中间件故障不得影响主链路；`docker compose -f docker-compose.core.yml up` 必须完整可用 |
+| 2026-12-07 | PG 表结构由谁管理 | 启动时执行 `pg/schema-pg.sql`（幂等），不用 Flyway | 避免双 Flyway bean 的配置复杂度；PG 只有两张表，`if not exists` 足够 |
+| 2026-12-07 | 双数据源如何装配 | 排除 4 个自动配置，全部 Bean 手工定义 | 存在两个 `DataSource` 时，Boot 的 `DataSourceAutoConfiguration` 会整体退让导致主库缺失；手工装配行为可预期 |
+| 2026-12-07 | MySQL 连接池参数放哪 | 代码里设置（`DatabaseConfig`），yml 不写 `hikari.*` | `DataSourceProperties` 只绑 `url/username/password/driver-class-name`，嵌套的 `hikari.*` 不会生效，写在 yml 里会误导 |
+| 2026-12-07 | 单号生成用行锁还是 upsert | `insert ... on duplicate key update cur_val = cur_val + 1` | 一条语句完成"初始化或自增"，InnoDB 自动加锁，避免两段式 `for update` 的空结果竞态 |
+
+---
+
+## 待定项（实现过程中需确认）
+
+| 问题 | 倾向 | 何时决定 |
+|---|---|---|
+| 前端是否纳入本仓库 | 独立仓库，本仓库只提供接口 | S1 结束时 |
+| `kb_document.chunk_count` 是否实时维护 | 异步更新，允许短暂不一致 | S4 实现索引时 |
+| MCP Server 是否做 | 作为 S6 加分项，可选 | S6 开始前 |

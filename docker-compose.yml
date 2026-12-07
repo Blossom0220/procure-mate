@@ -1,0 +1,72 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: pm-mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+    environment:
+      MYSQL_DATABASE: procuremate
+      MYSQL_USER: ${DB_USER:-pm}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-pm123456}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root123456}
+      TZ: Asia/Shanghai
+    ports: ["3306:3306"]
+    volumes: ["mysqldata:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u${DB_USER:-pm}", "-p${DB_PASSWORD:-pm123456}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: pm-pg
+    environment:
+      POSTGRES_DB: procuremate_vec
+      POSTGRES_USER: ${PG_USER:-pmvec}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-pmvec123456}
+      TZ: Asia/Shanghai
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-pmvec} -d procuremate_vec"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    # MinIO 官方已于 2026-09 从 Docker Hub 下架 minio/minio；
+    # 这里用官方二进制（RELEASE.2025-10-15）的自动构建，镜像仍含 minio 服务端与 console。
+    image: ghcr.io/coollabsio/minio:latest
+    container_name: pm-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_AK:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SK:-minioadmin}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: ["miniodata:/data"]
+
+  app:
+    build: .
+    container_name: pm-app
+    depends_on:
+      mysql: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    environment:
+      DB_USER: ${DB_USER:-pm}
+      DB_PASSWORD: ${DB_PASSWORD:-pm123456}
+      PG_USER: ${PG_USER:-pmvec}
+      PG_PASSWORD: ${PG_PASSWORD:-pmvec123456}
+      AI_BASE_URL: ${AI_BASE_URL}
+      AI_API_KEY: ${AI_API_KEY}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-deepseek-chat}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-bge-m3}
+      JWT_SECRET: ${JWT_SECRET}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_AK: ${MINIO_AK:-minioadmin}
+      MINIO_SK: ${MINIO_SK:-minioadmin}
+    ports: ["8080:8080"]
+
+volumes:
+  mysqldata:
+  pgdata:
+  miniodata:
