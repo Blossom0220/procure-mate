@@ -314,6 +314,16 @@ $rDel = Search $admin 'ISO14001 环境管理体系认证' 20 $null
 $delHits = @($rDel.Json.data.hits)
 Check '软删文档不再被召回' (@($delHits | Where-Object { $_.documentId -eq $delTarget.Id }).Count -eq 0) '仍被召回'
 
+# 软删是终态且没有"恢复"接口，但同一份原文件可以重新入库（旧记录是 DELETED，
+# 不会命中去重）。这一步同时验证了"软删后能重新上传"，也让脚本收尾时环境回到
+# 20 份可见文档——否则下游的评测/演示会因为少一份证书而误判。
+$restoreResp = Upload $admin (Join-Path $CorpusDir 'cert-02.txt') 'cert' 'ISO14001 环境管理体系认证证书' $null $null $null
+Check '软删后重新上传 -> 200' ($restoreResp.Status -eq 200) $restoreResp.Body
+$restoreId = $restoreResp.Json.data.id
+Check '重新上传生成新文档而非复活旧记录' ($restoreId -ne $delTarget.Id) ("旧 " + $delTarget.Id + " 新 " + $restoreId)
+$restored = WaitIndexed $admin $restoreId 60
+Check '重新上传的文档索引成功' ($restored.status -eq 'SUCCESS') $restored.status
+
 # ------------------------------------------------------------------ 7. 权限
 Write-Host "`n== 7. 权限 =="
 $buyerUpload = Upload $buyer (Join-Path $CorpusDir 'policy-01.txt') 'policy' '买家上传' $null $null $null
@@ -347,10 +357,15 @@ Check '非法有效期 -> 400/10001' ($badValid.Status -eq 400 -and $badValid.Js
 
 # ------------------------------------------------------------------ 9. 全量重建
 Write-Host "`n== 9. 全量重建 =="
+# 先取一次"当前可见文档数"，再重建——排队数就是重建那一刻的 READY 文档数。
+# 不能写死 20：第 6 段软删一份又重传一份，每跑一遍脚本都会多留一份 cert-02
+# （开发库可接受；生产不会反复重放验收脚本）。
+$listBeforeRebuild = Call $admin 'Get' '/api/v1/kb/documents?page=1&size=100'
 $rebuild = Call $admin 'Post' '/api/v1/kb/rebuild' ''
 Check 'ADMIN 重建返回 200' ($rebuild.Status -eq 200) $rebuild.Body
 Check '重建返回 accepted=true' ($rebuild.Json.data.accepted -eq $true) $rebuild.Body
-Check '重建排队文档数为 20' ($rebuild.Json.data.documents -eq 20) ("实际 " + $rebuild.Json.data.documents)
+$expectedQueued = $listBeforeRebuild.Json.data.total
+Check '重建排队文档数等于重建前可见文档数' ($rebuild.Json.data.documents -eq $expectedQueued) ("实际 " + $rebuild.Json.data.documents + " 期望 " + $expectedQueued)
 Check '重建前切片数 > 0' ($rebuild.Json.data.chunksBefore -gt 0) ("实际 " + $rebuild.Json.data.chunksBefore)
 
 $readyAgain = 0
