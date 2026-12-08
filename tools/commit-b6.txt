@@ -1,0 +1,10 @@
+feat(settlement): B6 三单匹配 3 端点——累计口径、差异不阻断、同事务落证据
+
+- POST /settlement/invoices 登记：内部单号 INV 前缀、供应商取自订单、净额=含税-税额、累计超 110% 仅告警
+- POST /settlement/invoices/{id}/match 匹配：累计口径（PO 累计收货 vs 该 PO 累计开票净额），容差 qtyPct=0.02 / amountPct=0.01 可配并回显，差异返回 200 + 70001 不阻断
+- GET /settlement/invoices/{id} 详情：状态、PO/供应商、最近一次匹配与行级差异明细
+- V5 迁移补 st_invoice.invoice_no；match 用 noRollbackFor=BizException 保住差异证据
+- SettlementServiceTest 11 例；tools/verify-b6.ps1 35/35
+- docs/10 更新 S1 7/7 与欠账状态、docs/08 追加 8.5.1 S1 出口验收、DECISIONS 记三条决策
+
+S1（T1.1–T1.7）全部闭环：39 个业务端点，单测 106 例全绿，6 个端到端脚本 245 项断言全绿。

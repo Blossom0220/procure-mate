@@ -5,6 +5,9 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-08 | 三单匹配按"单张票"还是"累计"口径比对 | **累计口径**：数量比 `ΣPO行数量` vs `Σ已过账收货`，金额比 `该 PO 累计开票净额` vs `Σ(收货数×PO单价)` | `st_invoice` 没有明细行，逐张票比对会让"分次开票"永远判 `AMOUNT_DIFF`（每张都不足额）；累计口径下第二张补足即 `MATCHED`，与 `docs/07` 边界 25"分次开票允许"一致。代价是单张票的金额差异会被累计掩盖，故同时保留 110% 超额告警 |
+| 2026-12-08 | `PRICE_DIFF` 在 S1 是否产生 | 暂不产生，枚举保留 | 无发票明细行时，"价格差"与"金额差"是同一判据（都落到 `Σ收货×单价 vs 累计开票`），强行区分会让同一事实出现两种结论。等 S2 加 `st_invoice_line` 后再启用，`docs/07` L54 与 `docs/03` 3.9 的 `MISMATCH/QTY_DIFF` 冲突也一并回填 |
+| 2026-12-08 | 匹配差异抛异常后，差异记录如何保住 | `@Transactional(noRollbackFor = BizException.class)` | 差异要走 `HTTP 200 + code=70001 + data`（`docs/07` 边界 24"差异不阻断"），只能抛 `BizException`；若参与回滚，刚写的 `st_match_result` 和发票状态会被一起撤销，接口返回体也就丢了证据 |
 | 2026-12-08 | 测试如何分层 | 用 JUnit `@Tag` 分 `unit` / `it` 两层；`mvn test` 默认排除 `it`，`mvn test -Dtest.excludedGroups=` 跑全量 | 现有 6 个用例都 `@SpringBootTest` 连真库，改一行代码也要等 Docker；分层后业务单测 0.13s 出结果，集成测试仍能一条命令跑全。不引入 Testcontainers，与用户「要求 compose 已起」的约定一致 |
 | 2026-12-08 | 实体公共字段怎么复用 | `BaseEntity` 抽象类承载 `id/version/created_at/created_by/updated_at/updated_by`，`@PrePersist`/`@PreUpdate` 填充 | 5 个审计列在 V1 里几乎每张表都有，逐表复制既易错又易漏；放在 `@MappedSuperclass` 上零成本。`created_by` 为 `not null`，无登录态（Flyway、定时任务）回退 `system` |
 | 2026-12-08 | 金额怎么序列化给前端 | `BigDecimal` 一律 4 位小数**字符串**（`MoneySerializer`，`Money` 工具类统一 scale/舍入） | JS 的 number 只有 53 位精度，采购单价常为 `0.0810` 这类 4 位小数，序列化成 JSON 数字会丢精度；字符串化与 docs/03 3.1 一致 |
