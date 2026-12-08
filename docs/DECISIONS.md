@@ -29,6 +29,13 @@
 | 2026-12-07 | 双数据源如何装配 | 排除 4 个自动配置，全部 Bean 手工定义 | 存在两个 `DataSource` 时，Boot 的 `DataSourceAutoConfiguration` 会整体退让导致主库缺失；手工装配行为可预期 |
 | 2026-12-07 | MySQL 连接池参数放哪 | 代码里设置（`DatabaseConfig`），yml 不写 `hikari.*` | `DataSourceProperties` 只绑 `url/username/password/driver-class-name`，嵌套的 `hikari.*` 不会生效，写在 yml 里会误导 |
 | 2026-12-07 | 单号生成用行锁还是 upsert | `insert ... on duplicate key update cur_val = cur_val + 1` | 一条语句完成"初始化或自增"，InnoDB 自动加锁，避免两段式 `for update` 的空结果竞态 |
+| 2026-12-08 | 定标后询价单进入什么状态 | `POST /rfqs/{id}/awards` 成功后 RFQ 直接 `CLOSED`；此后改价返回 **`30001`（状态非法）而不是 `40005`** | 与"未定标也能 `close`"共用同一终态，实现只有一条关闭路径；`40005 QUOTE_DUPLICATED` 因此在本接口不可达（录入一直是按供应商覆盖更新），按 docs/07「未走更新语义」保留分支不加逻辑 |
+| 2026-12-08 | 未全部行定标能否关闭 | 可以，`close` 不校验定标完整性，直接 `CLOSED`、`sc_award` 保持 0 条 | 现实中常有"流标/改用其他渠道"，强制全量定标会让流程卡死；`awards` 的分批定标语义由 `sc_award` 按行累积承担 |
+| 2026-12-08 | 比价加权分缺少历史绩效怎么办 | onTimeRate / qualityRate 缺失时取中性 0.5，price/delivery 缺失该维度权重为 0 | 供应商没有绩效记录不等于差评；中性值让新供应商不被系统性压低，且分数可解释、可单测 |
+| 2026-12-08 | PR 明细与审批的约束 | 明细**全量替换**（`delete` 后 `insert`，按 `lineNo` 重排）；审批仅部门经理（`APPROVER`）；`REJECTED` 必须带意见（`30004`） | PR 是草稿态对象，全量替换比 diff 简单且与本项目规模匹配；审批权限收窄到经理，避免采购员自审 |
+| 2026-12-08 | 建 RFQ 后采购申请的状态 | PR `APPROVED → SOURCING`；同一张 PR 状态离开 `APPROVED` 后不能再建 RFQ（`30001` 带 `currentStatus`） | `sc_rfq.pr_id` 不是唯一键（允许"先建单再作废重建"的将来需求），状态机才是防重入的权威 |
+| 2026-12-08 | `BizException` 两个构造器各管什么 | 两参是 `(ErrorCode, Object data)`——第二参是**结构化 data**；自定义 message 必须用三参 `(ErrorCode, String message, Object data)` | `ErrorCode` 自带默认 message，两参若传字符串会被当 data 序列化进响应，前端读到的是默认文案；B4 定标/关闭等 8 处文案靠三参落地 |
+| 2026-12-08 | 验收脚本与容器操作的三个硬约定 | ① Windows PowerShell 5.1 无 `pwsh`，脚本以 `powershell -NoProfile -ExecutionPolicy Bypass -File` 跑；② `.ps1` 含中文必须存 **UTF-8 with BOM**，否则 5.1 按 ANSI 读、中文全乱；③ 连容器 MySQL 用 `docker exec -e MYSQL_PWD=... -i pm-mysql mysql ...` | `docker exec` 不转发宿主环境变量，只在宿主设 `MYSQL_PWD` 会报 `Access denied (using password: NO)`；`-p` 传参又会让 mysql 往 stderr 写警告，在 `$ErrorActionPreference='Stop'` 下被当成异常中断脚本 |
 
 ---
 
