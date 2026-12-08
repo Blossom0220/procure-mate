@@ -5,6 +5,9 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-08 | 上传/重建后异步索引为什么全部卡在 `PENDING` | 把触发点从"事务内"移到 `TransactionSynchronization.afterCommit`（新增 `KbService.triggerIndex`） | `upload`/`rebuild` 标了 `@Transactional`，而 `KbIndexService.index` 是 `@Async` + `REQUIRES_NEW`：异步线程的新事务读不到尚未提交的文档行，`findById` 为空 → 方法直接 return，任务永远 PENDING，且**没有任何异常日志**（20 份文档全部卡住才被发现）。`isSynchronizationActive()` 为 false 时（单测无事务）仍直接调用，行为不变 |
+| 2026-12-08 | 内容相同的文档重复上传，元数据（有效期等）要不要覆盖 | **不覆盖**：命中 `contentHash` 且状态为 READY 时直接返回已有文档；但**入参格式校验前置**到去重之前 | 去重的目的是"同一份制度不要灌两遍向量"，覆盖元数据会让"复用了哪一版"变得不可预期。反过来说，校验必须前置——`validTo="2027/12/31"` 这种非法值原先因为走了复用分支被静默吞掉，接口返回 200，实测才发现 |
+| 2026-12-08 | 没有 `AI_API_KEY` 时知识库检索怎么验收 | `ai.embedding.provider=local-hash`：零依赖的字符 n-gram 哈希向量（512 维），默认值；切 `openai` 走真实 `bge-m3` | RAG 的验收点是"索引能建起来、检索能召回、过期/软删能过滤"，这些与向量质量无关。`local-hash` 让整条链路在没有 Key、没有外网的环境里也能跑完 54 条断言；换成真实 embedding 只需改一个配置项。代价是它没有语义泛化能力（同义改写召回差），所以 `docs/10` 把"换真实模型复测召回率"列为遗留项 |
 | 2026-12-08 | SSE 流为什么"只收到 meta 就断" | `publishOn(Schedulers.boundedElastic())` + `onErrorResume(...)` + `subscribe()` 三件套 | 原先在 Worker 线程用 `blockLast()` 且只挂 `doOnError`：Reactor 的错误会继续向下传播，末端抛 `ErrorCallback` 直接掐连接；`blockLast()` 又占住线程让 delta 攒在缓冲区。改成 `subscribe()` 后入口立即返回，meta 先 flush；`onErrorResume` 把模型异常转成 SSE 的 `error` 事件 |
 | 2026-12-08 | 流式响应提交后 Spring Security 又抛 `AuthorizationDeniedException` | `SecurityConfig` 加 `.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()` | SSES 走 Servlet 异步派发，`ON_COMPLETED` 时容器会再进一次过滤器链；`anyRequest().authenticated()` 此时没有 SecurityContext，于是记 "Access Denied" 且 "response already committed"。异步/错误派发不需要重新鉴权，放行即可 |
 | 2026-12-08 | 闸门拒绝要不要走 SSE `error` 事件 | 要。`chat()` 里闸门 `BizException` 也经 `failStream` 发 `error` 事件并 `complete()`，**绝不** 让它冒到 `GlobalExceptionHandler` | 端点 `produces=text/event-stream` 已锁定响应类型，此时改回 JSON 会 500；且前端统一按事件名解析，闸门拒绝与模型失败用同一套契约更稳 |

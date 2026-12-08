@@ -24,6 +24,7 @@ target/
 logs/
 *.log
 *.tmp
+tools/*.out
 
 # 系统
 .DS_Store

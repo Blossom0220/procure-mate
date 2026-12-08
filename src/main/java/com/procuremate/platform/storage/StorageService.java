@@ -1,5 +1,6 @@
 package com.procuremate.platform.storage;
 
+import io.minio.GetObjectArgs;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
@@ -58,6 +59,25 @@ public class StorageService {
                     .build());
         } catch (Exception e) {
             throw new IllegalStateException("生成下载地址失败: " + objectKey, e);
+        }
+    }
+
+    /**
+     * 按对象键读回原始字节。
+     *
+     * <p>知识库重建要用它：{@code kb_document} 不存正文，只有 {@code file_id}，
+     * 重新切片必须回 MinIO 拉一次原文件。
+     *
+     * @return 调用方负责关闭
+     */
+    public java.io.InputStream get(String objectKey) {
+        try {
+            return client.getObject(GetObjectArgs.builder()
+                    .bucket(bucket)
+                    .object(objectKey)
+                    .build());
+        } catch (Exception e) {
+            throw new IllegalStateException("文件下载失败: " + objectKey, e);
         }
     }
 
