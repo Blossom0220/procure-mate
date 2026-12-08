@@ -1,6 +1,7 @@
 package com.procuremate.auth.api;
 
 import com.procuremate.common.api.Result;
+import com.procuremate.common.audit.Audit;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.common.security.AuthPrincipal;
@@ -49,6 +50,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
+    @Audit(action = "AUTH_LOGIN", entityType = "USER", entityId = "#result.data().user().id()")
     public Result<LoginResponse> login(@RequestBody @Valid LoginRequest request) {
         MdmUser user = userRepository.findByUsername(request.username())
                 .orElseThrow(() -> new BizException(ErrorCode.UNAUTHORIZED, "用户名或密码错误", null));
@@ -73,6 +75,7 @@ public class AuthController {
 
     private UserView toView(MdmUser user) {
         return new UserView(user.getId(), user.getUsername(), user.getRealName(),
-                user.getRole(), user.getDeptCode(), List.of());
+                user.getRole(), user.getDeptCode(),
+                user.getVisibleCategories() == null ? List.of() : user.getVisibleCategories());
     }
 }

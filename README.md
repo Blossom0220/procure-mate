@@ -19,8 +19,11 @@
 | docker-compose | ✅ 完成 |
 | **S0 工程骨架** | ✅ 完成（19 个类，`mvn compile` 通过） |
 | 双库连通 + 4 角色登录 | ✅ 本机实测通过（V1→V3 迁移、Swagger 200、5 个账号可登录） |
-| 业务功能 S1 起 | ⬜ 待实现 |
+| C 盘外缓存 | ✅ Maven `D:\dev\maven\repo`、Docker `D:\DevCache\docker` |
+| S0 剩余基础设施 | ✅ 幂等拦截器、审计切面、`@RequireRole`、`visible_categories` |
+| 业务功能 S1 起 | ⬜ 待实现（进度与批次计划见 [docs/10](docs/10-开发进度与后续计划.md)） |
 | 造数脚本 V2 | ✅ 完成（20 品类 / 200 物料 / 30 供应商 / 60 张历史 PO / 5 账号） |
+| 前端工程 | ✅ 独立仓库 `D:\Project\procure-mate-web`（Vue 3 + Vite + Element Plus，登录 + 工作台） |
 
 ### S0 已包含什么
 
@@ -37,7 +40,8 @@
 
 **验证结果**：`mvn compile` BUILD SUCCESS；启动时能完成全部 Bean 装配，最终停在 Flyway 连接 MySQL（未启动数据库，属预期）。
 
-**S0 未包含**（随 S1 一起做）：幂等拦截器、审计切面、用户实体完整字段（`visible_categories`）。
+**S0 已完成**：幂等拦截器（`Idempotency-Key`，24h 回放 + 10007 冲突）、审计切面（`@Audit`）、
+`@RequireRole` 方法级 RBAC、用户实体 `visible_categories` 映射。
 
 ---
 

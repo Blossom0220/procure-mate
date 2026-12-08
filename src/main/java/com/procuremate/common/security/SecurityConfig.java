@@ -3,6 +3,7 @@ package com.procuremate.common.security;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.error.ErrorCode;
+import com.procuremate.common.idempotency.IdempotencyFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -46,10 +47,14 @@ public class SecurityConfig {
     };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final IdempotencyFilter idempotencyFilter;
     private final ObjectMapper objectMapper;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, ObjectMapper objectMapper) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
+                          IdempotencyFilter idempotencyFilter,
+                          ObjectMapper objectMapper) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.idempotencyFilter = idempotencyFilter;
         this.objectMapper = objectMapper;
     }
 
@@ -71,6 +76,8 @@ public class SecurityConfig {
                         .authenticationEntryPoint((req, res, ex) -> write(res, ErrorCode.UNAUTHORIZED))
                         .accessDeniedHandler((req, res, ex) -> write(res, ErrorCode.FORBIDDEN)))
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+        // 幂等过滤必须在 JWT 之后注册，filter 内部通过 getPrincipal() 取用户；见 IdempotencyFilter 说明
+        http.addFilterAfter(idempotencyFilter, JwtAuthenticationFilter.class);
         return http.build();
     }
 

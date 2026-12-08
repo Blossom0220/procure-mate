@@ -5,6 +5,11 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-08 | 前端工程放哪里、用什么栈 | 独立仓库 `D:\Project\procure-mate-web`：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router | 与 docs/01 第 90 行「前端为独立 Vue3 静态站点」一致；后端只提供 `/api/v1` 与 CORS，前后端可独立发版 |
+| 2026-12-07 | 幂等键如何判断"同 key 不同 body" | 新增 V4 迁移，`pf_idempotency.request_hash` 存请求体 SHA-256 | 原表只有响应字段，无法区分重复重试与参数被改；哈希列最小改动且可索引 |
+| 2026-12-07 | 并发重复请求如何只执行一次 | 先插入 `response_status=0` 的占位记录，业务完成后再补全；5xx 删除占位 | 唯一键天然互斥；失败不缓存，避免客户端重试永远拿到同一个 500 |
+| 2026-12-07 | 审计日志如何写入 | `@Audit` 注解 + AOP 切面（SpEL 取 entityId/detail），写库失败只告警 | 业务代码零侵入；审计不是主链路，不能因它失败 |
+| 2026-12-07 | 访问不存在路径返回 500 | `GlobalExceptionHandler` 增加 `NoResourceFoundException` → `10004` | Spring Boot 3.2+ 静态资源未命中抛该异常，此前被兜底成 10000 |
 | 2026-12-07 | V2 造数脚本怎么维护 | 由 `tools/seed/generate_seed.py` 以固定随机种子生成 SQL | 900+ 行手写易错；固定种子保证重复生成一致，便于评审与调数 |
 | 2026-12-07 | 20 份知识库 PDF 是否放进 V2 | 不放，推迟到 S4 | PDF 需要真实文件 + MinIO 上传 + 解析入库，属于 KB 功能；S1 验收不依赖知识库 |
 | 2026-12-07 | MinIO 官方镜像从 Docker Hub 下架（`minio/minio` 拉取失败） | compose 改用 `ghcr.io/coollabsio/minio:latest`（官方二进制 RELEASE.2025-10-15 的自动构建） | 保留 MinIO 的 S3 兼容与 console 行为，`minio` SDK 无需改动；镜像内容与官方一致 |
@@ -27,6 +32,5 @@
 
 | 问题 | 倾向 | 何时决定 |
 |---|---|---|
-| 前端是否纳入本仓库 | 独立仓库，本仓库只提供接口 | S1 结束时 |
 | `kb_document.chunk_count` 是否实时维护 | 异步更新，允许短暂不一致 | S4 实现索引时 |
 | MCP Server 是否做 | 作为 S6 加分项，可选 | S6 开始前 |

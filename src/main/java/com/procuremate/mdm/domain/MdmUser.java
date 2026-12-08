@@ -9,12 +9,16 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+import java.util.List;
 
 /**
  * 用户（对应 mdm_user）。
  *
- * <p>注意：{@code visible_categories}（json）与审计字段暂未映射，S1 做数据权限时再补。
- * 只映射必要列可避免 Hibernate validate 时的类型差异。
+ * <p>{@code visible_categories} 为可见品类编码数组，null 表示全部可见；
+ * 这里用 JPA 的 {@code List<String>} + JSON 映射，S1 做数据权限时直接可用。
  */
 @Entity
 @Table(name = "mdm_user")
@@ -40,6 +44,10 @@ public class MdmUser {
 
     @Column(name = "dept_code")
     private String deptCode;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "visible_categories")
+    private List<String> visibleCategories;
 
     @Column(name = "is_enabled", nullable = false)
     private Boolean isEnabled;
