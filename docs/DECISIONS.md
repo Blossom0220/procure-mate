@@ -5,6 +5,10 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-08 | 测试如何分层 | 用 JUnit `@Tag` 分 `unit` / `it` 两层；`mvn test` 默认排除 `it`，`mvn test -Dtest.excludedGroups=` 跑全量 | 现有 6 个用例都 `@SpringBootTest` 连真库，改一行代码也要等 Docker；分层后业务单测 0.13s 出结果，集成测试仍能一条命令跑全。不引入 Testcontainers，与用户「要求 compose 已起」的约定一致 |
+| 2026-12-08 | 实体公共字段怎么复用 | `BaseEntity` 抽象类承载 `id/version/created_at/created_by/updated_at/updated_by`，`@PrePersist`/`@PreUpdate` 填充 | 5 个审计列在 V1 里几乎每张表都有，逐表复制既易错又易漏；放在 `@MappedSuperclass` 上零成本。`created_by` 为 `not null`，无登录态（Flyway、定时任务）回退 `system` |
+| 2026-12-08 | 金额怎么序列化给前端 | `BigDecimal` 一律 4 位小数**字符串**（`MoneySerializer`，`Money` 工具类统一 scale/舍入） | JS 的 number 只有 53 位精度，采购单价常为 `0.0810` 这类 4 位小数，序列化成 JSON 数字会丢精度；字符串化与 docs/03 3.1 一致 |
+| 2026-12-08 | `/sourcing/rfqs/{id}/quotes/ocr` 是否在 S1 做 | 不做，S1 期间该端点返回 `80005`，真实 OCR 推迟到 S5 | OCR 依赖 MinIO 上传 + 多模态模型 + 人工校对 UI，属 KB/AI 范畴；S1 验收只看采购闭环。保留端点是因为 docs 3.4 已列出契约，前端联调需要稳定响应而非 404 |
 | 2026-12-08 | 前端工程放哪里、用什么栈 | 独立仓库 `D:\Project\procure-mate-web`：Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router | 与 docs/01 第 90 行「前端为独立 Vue3 静态站点」一致；后端只提供 `/api/v1` 与 CORS，前后端可独立发版 |
 | 2026-12-07 | 幂等键如何判断"同 key 不同 body" | 新增 V4 迁移，`pf_idempotency.request_hash` 存请求体 SHA-256 | 原表只有响应字段，无法区分重复重试与参数被改；哈希列最小改动且可索引 |
 | 2026-12-07 | 并发重复请求如何只执行一次 | 先插入 `response_status=0` 的占位记录，业务完成后再补全；5xx 删除占位 | 唯一键天然互斥；失败不缓存，避免客户端重试永远拿到同一个 500 |
