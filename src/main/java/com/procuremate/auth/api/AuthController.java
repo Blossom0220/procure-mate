@@ -61,7 +61,8 @@ public class AuthController {
         }
 
         AuthPrincipal principal = new AuthPrincipal(
-                user.getId(), user.getUsername(), user.getRole(), user.getDeptCode());
+                user.getId(), user.getUsername(), user.getRole(), user.getDeptCode(),
+                user.getVisibleCategories());
         String token = jwtService.issue(principal);
         return Result.ok(new LoginResponse(token, jwtService.expireSeconds(), toView(user)));
     }
