@@ -35,6 +35,8 @@
 | 2026-12-08 | PR 明细与审批的约束 | 明细**全量替换**（`delete` 后 `insert`，按 `lineNo` 重排）；审批仅部门经理（`APPROVER`）；`REJECTED` 必须带意见（`30004`） | PR 是草稿态对象，全量替换比 diff 简单且与本项目规模匹配；审批权限收窄到经理，避免采购员自审 |
 | 2026-12-08 | 建 RFQ 后采购申请的状态 | PR `APPROVED → SOURCING`；同一张 PR 状态离开 `APPROVED` 后不能再建 RFQ（`30001` 带 `currentStatus`） | `sc_rfq.pr_id` 不是唯一键（允许"先建单再作废重建"的将来需求），状态机才是防重入的权威 |
 | 2026-12-08 | `BizException` 两个构造器各管什么 | 两参是 `(ErrorCode, Object data)`——第二参是**结构化 data**；自定义 message 必须用三参 `(ErrorCode, String message, Object data)` | `ErrorCode` 自带默认 message，两参若传字符串会被当 data 序列化进响应，前端读到的是默认文案；B4 定标/关闭等 8 处文案靠三参落地 |
+| 2026-12-08 | 收货过账的并发控制 | `IbReceiptRepository.lockById` 用 `@Lock(PESSIMISTIC_WRITE)` 对收货单行 `SELECT ... FOR UPDATE`，并发过账串行化，后到的一笔重读状态后 `60003` | 只靠 `@Version` 乐观锁并发失败会抛 `ObjectOptimisticLockingFailureException`，落到 500——既不满足 `docs/07` 的 `60003` 语义，也无法保证库存不被双写；行锁把冲突变成可预期的业务分支。E2E 两笔并发过账实测 `200/0` + `409/60003`，库存只加一次 |
+| 2026-12-08 | 库存两张表为什么用 JdbcTemplate | `iv_stock`/`iv_stock_move` 无审计列、无 version，且库存是派生数据；`StockStore` 直接用 NamedParameterJdbcTemplate 写 `insert ... on duplicate key update on_hand = on_hand + values(on_hand)` | 走 JPA 要为两张事实表补 `@Version` 与审计列，收益为零；原子 upsert 让并发入库不丢更新，重建则是“清零 + 按流水分组求和回填” |
 | 2026-12-08 | 验收脚本与容器操作的三个硬约定 | ① Windows PowerShell 5.1 无 `pwsh`，脚本以 `powershell -NoProfile -ExecutionPolicy Bypass -File` 跑；② `.ps1` 含中文必须存 **UTF-8 with BOM**，否则 5.1 按 ANSI 读、中文全乱；③ 连容器 MySQL 用 `docker exec -e MYSQL_PWD=... -i pm-mysql mysql ...` | `docker exec` 不转发宿主环境变量，只在宿主设 `MYSQL_PWD` 会报 `Access denied (using password: NO)`；`-p` 传参又会让 mysql 往 stderr 写警告，在 `$ErrorActionPreference='Stop'` 下被当成异常中断脚本 |
 
 ---
