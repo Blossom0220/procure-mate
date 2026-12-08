@@ -5,6 +5,13 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-08 | SSE 流为什么"只收到 meta 就断" | `publishOn(Schedulers.boundedElastic())` + `onErrorResume(...)` + `subscribe()` 三件套 | 原先在 Worker 线程用 `blockLast()` 且只挂 `doOnError`：Reactor 的错误会继续向下传播，末端抛 `ErrorCallback` 直接掐连接；`blockLast()` 又占住线程让 delta 攒在缓冲区。改成 `subscribe()` 后入口立即返回，meta 先 flush；`onErrorResume` 把模型异常转成 SSE 的 `error` 事件 |
+| 2026-12-08 | 流式响应提交后 Spring Security 又抛 `AuthorizationDeniedException` | `SecurityConfig` 加 `.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()` | SSES 走 Servlet 异步派发，`ON_COMPLETED` 时容器会再进一次过滤器链；`anyRequest().authenticated()` 此时没有 SecurityContext，于是记 "Access Denied" 且 "response already committed"。异步/错误派发不需要重新鉴权，放行即可 |
+| 2026-12-08 | 闸门拒绝要不要走 SSE `error` 事件 | 要。`chat()` 里闸门 `BizException` 也经 `failStream` 发 `error` 事件并 `complete()`，**绝不** 让它冒到 `GlobalExceptionHandler` | 端点 `produces=text/event-stream` 已锁定响应类型，此时改回 JSON 会 500；且前端统一按事件名解析，闸门拒绝与模型失败用同一套契约更稳 |
+| 2026-12-08 | 未知场景（`scene` 非法）为什么会 500 | `AiScene.of` 返回 `null` 时不能直接 `scene.name()`；先算 `sceneCode`（null 用原始入参），再交给 `gate.ensureScene` 抛 `90009` | 建 `AiCallLog` 草稿发生在闸门之前，`scene.name()` 的 NPE 绕过了闸门，被兜底成 10000/500。日志字段用原始入参还能反查是哪个值写错了 |
+| 2026-12-08 | Flyway 在已经手工执行过 DDL 的库上怎么办 | 迁移一律写成幂等：`information_schema` 探测 + `prepare/execute` 动态 SQL | dev 库曾手工建过 `as_ai_call_log` 的列与索引，V6/V7 直接 `alter` 会报 `Duplicate column name`（1060），整个应用起不来。幂等探测让迁移在任何起点都能跑 |
+| 2026-12-08 | 并发位与熔断用什么状态 | 内存态（`ConcurrentHashMap<userId,AtomicInteger>` + `AtomicLong circuitOpenUntil`），按 `userId` 隔离 | 熔断的目的是"别再打坏下游"，不是精确配额；多实例各熔各的可以接受。做全局熔断得先有 Redis，属 B9 之外。**绝不**用全局并发计数，否则一个人开满名额别人永远 90010 |
+| 2026-12-08 | 会话归属校验放在闸门之前还是之后 | 之后 | 闸门里"开关/场景/长度/日限/并发"都是便宜的判断，先挡掉明显不合法的请求再查库；同时保证闸门拒绝的 `Lease` 尚未分配，不需要归还 |
 | 2026-12-08 | 三单匹配按"单张票"还是"累计"口径比对 | **累计口径**：数量比 `ΣPO行数量` vs `Σ已过账收货`，金额比 `该 PO 累计开票净额` vs `Σ(收货数×PO单价)` | `st_invoice` 没有明细行，逐张票比对会让"分次开票"永远判 `AMOUNT_DIFF`（每张都不足额）；累计口径下第二张补足即 `MATCHED`，与 `docs/07` 边界 25"分次开票允许"一致。代价是单张票的金额差异会被累计掩盖，故同时保留 110% 超额告警 |
 | 2026-12-08 | `PRICE_DIFF` 在 S1 是否产生 | 暂不产生，枚举保留 | 无发票明细行时，"价格差"与"金额差"是同一判据（都落到 `Σ收货×单价 vs 累计开票`），强行区分会让同一事实出现两种结论。等 S2 加 `st_invoice_line` 后再启用，`docs/07` L54 与 `docs/03` 3.9 的 `MISMATCH/QTY_DIFF` 冲突也一并回填 |
 | 2026-12-08 | 匹配差异抛异常后，差异记录如何保住 | `@Transactional(noRollbackFor = BizException.class)` | 差异要走 `HTTP 200 + code=70001 + data`（`docs/07` 边界 24"差异不阻断"），只能抛 `BizException`；若参与回滚，刚写的 `st_match_result` 和发票状态会被一起撤销，接口返回体也就丢了证据 |

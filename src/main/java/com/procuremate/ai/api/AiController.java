@@ -1,0 +1,115 @@
+package com.procuremate.ai.api;
+
+import com.procuremate.ai.api.dto.AiHealth;
+import com.procuremate.ai.api.dto.ChatRequest;
+import com.procuremate.ai.api.dto.ConversationDetail;
+import com.procuremate.ai.api.dto.ConversationView;
+import com.procuremate.ai.config.AiProperties;
+import com.procuremate.ai.service.AiChatService;
+import com.procuremate.ai.service.AiGate;
+import com.procuremate.common.api.Result;
+import com.procuremate.common.security.CurrentUser;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.List;
+
+/**
+ * AI 对话端点（docs/03 3.11）。
+ *
+ * <p>除 {@code /ai/chat} 是 {@code text/event-stream} 外，其余都走统一 {@link Result}。
+ * 鉴权：整个 {@code /ai/**} 已在 {@code SecurityConfig} 里要求登录，这里
+ * {@link CurrentUser#id()} 直接取；取不到说明是免登录白名单误放，理应 10002。
+ */
+@RestController
+@RequestMapping("/ai")
+public class AiController {
+
+    private final AiChatService chatService;
+    private final AiGate gate;
+    private final AiProperties properties;
+    private final String apiKey;
+
+    public AiController(AiChatService chatService,
+                        AiGate gate,
+                        @Qualifier("aiProperties") AiProperties properties,
+                        @Value("${spring.ai.openai.api-key:}") String apiKey) {
+        this.chatService = chatService;
+        this.gate = gate;
+        this.properties = properties;
+        this.apiKey = apiKey;
+    }
+
+    /** 健康检查：让端到端脚本一眼看出"真关了"还是"Key 是占位符"。 */
+    @GetMapping("/health")
+    public Result<AiHealth> health() {
+        AiProperties.Limits limits = properties.getLimits();
+        boolean modelConfigured = apiKey != null && !apiKey.isBlank()
+                && !apiKey.contains("placeholder");
+        return Result.ok(new AiHealth(
+                properties.getFeature().isEnabled(),
+                modelConfigured,
+                properties.getModelName(),
+                "in=" + properties.getPricing().getInputPer1k()
+                        + ",out=" + properties.getPricing().getOutputPer1k(),
+                limits.getMaxInputChars(),
+                limits.getMaxToolCalls(),
+                limits.getMaxConcurrentPerUser(),
+                limits.getDailyCalls(),
+                limits.getTimeoutMs()));
+    }
+
+    /** 会话列表。 */
+    @GetMapping("/conversations")
+    public Result<List<ConversationView>> conversations() {
+        return Result.ok(chatService.conversations(CurrentUser.id()));
+    }
+
+    /** 会话详情。 */
+    @GetMapping("/conversations/{id}")
+    public Result<ConversationDetail> conversation(@PathVariable Long id) {
+        return Result.ok(chatService.conversation(CurrentUser.id(), id));
+    }
+
+    /** 删除会话。 */
+    @DeleteMapping("/conversations/{id}")
+    public Result<Void> deleteConversation(@PathVariable Long id) {
+        chatService.deleteConversation(CurrentUser.id(), id);
+        return Result.ok();
+    }
+
+    /**
+     * 一问一答（SSE）。
+     *
+     * <p>{@code produces = text/event-stream} 必须写在映射上，否则浏览器按普通
+     * JSON 处理，前端读不到流。
+     */
+    @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter chat(@Valid @RequestBody ChatRequest request) {
+        Long userId = CurrentUser.id();
+        if (userId == null) {
+            throw new com.procuremate.common.error.BizException(
+                    com.procuremate.common.error.ErrorCode.UNAUTHORIZED);
+        }
+        return chatService.chat(userId, request);
+    }
+
+    /** 闸门状态（只读，给运维与端到端脚本看熔断是否打开）。 */
+    @GetMapping("/gate")
+    public Result<java.util.Map<String, Object>> gate() {
+        return Result.ok(java.util.Map.of(
+                "circuitOpen", gate.isCircuitOpen(),
+                "enabled", properties.getFeature().isEnabled()));
+    }
+}

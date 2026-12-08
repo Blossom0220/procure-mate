@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.common.idempotency.IdempotencyFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -71,6 +72,11 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(WHITELIST).permitAll()
+                        // SSE 异步派发是同一请求的"第二跳"。若不放行，Spring Security 会在
+                        // DispatcherType.ASYNC 上再判一次权限；此时流里的数据已经写出，
+                        // 只能抛 AuthorizationDeniedException 并污染日志（/ai/chat 实测）。
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR)
+                        .permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) -> write(res, ErrorCode.UNAUTHORIZED))
