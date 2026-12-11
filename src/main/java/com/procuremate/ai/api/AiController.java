@@ -4,15 +4,20 @@ import com.procuremate.ai.api.dto.AiHealth;
 import com.procuremate.ai.api.dto.ChatRequest;
 import com.procuremate.ai.api.dto.ConversationDetail;
 import com.procuremate.ai.api.dto.ConversationView;
+import com.procuremate.ai.api.dto.DedupeRequest;
+import com.procuremate.ai.api.dto.DedupeView;
 import com.procuremate.ai.api.dto.PrDraftRequest;
 import com.procuremate.ai.api.dto.PrDraftView;
 import com.procuremate.ai.config.AiProperties;
 import com.procuremate.ai.config.ModelKey;
 import com.procuremate.ai.service.AiChatService;
 import com.procuremate.ai.service.AiGate;
+import com.procuremate.ai.service.ItemDedupeService;
 import com.procuremate.ai.service.PrDraftService;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.security.CurrentUser;
+import com.procuremate.common.security.RequireRole;
+import com.procuremate.common.security.Roles;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -42,17 +47,20 @@ public class AiController {
     private final AiChatService chatService;
     private final AiGate gate;
     private final PrDraftService prDraftService;
+    private final ItemDedupeService itemDedupeService;
     private final AiProperties properties;
     private final ModelKey modelKey;
 
     public AiController(AiChatService chatService,
                         AiGate gate,
                         PrDraftService prDraftService,
+                        ItemDedupeService itemDedupeService,
                         @Qualifier("aiProperties") AiProperties properties,
                         ModelKey modelKey) {
         this.chatService = chatService;
         this.gate = gate;
         this.prDraftService = prDraftService;
+        this.itemDedupeService = itemDedupeService;
         this.properties = properties;
         this.modelKey = modelKey;
     }
@@ -127,5 +135,28 @@ public class AiController {
     @PostMapping("/pr/draft")
     public Result<PrDraftView> prDraft(@Valid @RequestBody PrDraftRequest request) {
         return Result.ok(prDraftService.draft(request.text()));
+    }
+
+    /**
+     * 物料语义去重（docs/03 3.11 {@code POST /ai/items/dedupe}，T3.2）。
+     *
+     * <p>只给建议、**不改主数据**：真正的合并/停用走 {@code /mdm/items} 的人工操作。
+     * AI 判 SAME 只说明"看起来是同一物料"，最终是否合并要人承担后果。
+     */
+    @PostMapping("/items/dedupe")
+    public Result<DedupeView> dedupe(@Valid @RequestBody DedupeRequest request) {
+        return Result.ok(itemDedupeService.dedupe(request));
+    }
+
+    /**
+     * 重建物料向量（运维接口）。
+     *
+     * <p>日常无需调用：首次去重会自动懒回填，主数据增删也会被
+     * {@code ensureVectors} 发现。只有"换了 embedding 模型"或"怀疑向量脏了"时才手动点。
+     */
+    @PostMapping("/items/vectors/rebuild")
+    @RequireRole(Roles.ADMIN)
+    public Result<java.util.Map<String, Object>> rebuildItemVectors() {
+        return Result.ok(java.util.Map.of("indexed", itemDedupeService.rebuildVectors()));
     }
 }

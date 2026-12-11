@@ -1,0 +1,12 @@
+[
+  { "name": "贴片电容", "spec": "0402 10uF 25V X5R 精度±10%", "expect": "CAP-0402-10UF-25V" },
+  { "name": "贴片电容 0402", "spec": "10UF X5R 25V 容值10UF 耐压25V", "expect": "CAP-0402-10UF-25V" },
+  { "name": "贴片电容", "spec": "0402 1uF 25V X5R", "expect": "CAP-0402-1UF-25V" },
+  { "name": "贴片电感", "spec": "0402 10uH 2A 精度±20%", "expect": "IND-0402-10UH-2A" },
+  { "name": "贴片电阻 0402 10R", "spec": "精度1% 功率62.5MW 阻值10R", "expect": "RES-0402-10R-62.5MW" },
+  { "name": "贴片电阻 0402 100R", "spec": "功率100MW 阻值100R 精度1%", "expect": "RES-0402-100R-100MW" },
+  { "name": "十字批头 PH0 100MM", "spec": "柄径1/4英寸 规格PH0 长度100MM CRV钢", "expect": "BIT-PH0-100MM-CRV" },
+  { "name": "十字批头 PH1 75MM", "spec": "长度75MM 规格PH1 柄径1/4英寸 S2钢", "expect": "BIT-PH1-75MM-S2" },
+  { "name": "五层瓦楞纸箱 900X600X500", "spec": "五层 瓦楞 纸箱 900×600×500", "expect": "BOX-5LAYER-900X600X500" },
+  { "name": "十字批头 PH2 50MM", "spec": "规格PH2 长度50MM 柄径1/4英寸 CRV钢", "expect": "BIT-PH2-50MM-CRV" }
+]
