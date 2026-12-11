@@ -4,15 +4,18 @@ import com.procuremate.ai.api.dto.AiHealth;
 import com.procuremate.ai.api.dto.ChatRequest;
 import com.procuremate.ai.api.dto.ConversationDetail;
 import com.procuremate.ai.api.dto.ConversationView;
+import com.procuremate.ai.api.dto.PrDraftRequest;
+import com.procuremate.ai.api.dto.PrDraftView;
 import com.procuremate.ai.config.AiProperties;
+import com.procuremate.ai.config.ModelKey;
 import com.procuremate.ai.service.AiChatService;
 import com.procuremate.ai.service.AiGate;
+import com.procuremate.ai.service.PrDraftService;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.security.CurrentUser;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,28 +41,29 @@ public class AiController {
 
     private final AiChatService chatService;
     private final AiGate gate;
+    private final PrDraftService prDraftService;
     private final AiProperties properties;
-    private final String apiKey;
+    private final ModelKey modelKey;
 
     public AiController(AiChatService chatService,
                         AiGate gate,
+                        PrDraftService prDraftService,
                         @Qualifier("aiProperties") AiProperties properties,
-                        @Value("${spring.ai.openai.api-key:}") String apiKey) {
+                        ModelKey modelKey) {
         this.chatService = chatService;
         this.gate = gate;
+        this.prDraftService = prDraftService;
         this.properties = properties;
-        this.apiKey = apiKey;
+        this.modelKey = modelKey;
     }
 
     /** 健康检查：让端到端脚本一眼看出"真关了"还是"Key 是占位符"。 */
     @GetMapping("/health")
     public Result<AiHealth> health() {
         AiProperties.Limits limits = properties.getLimits();
-        boolean modelConfigured = apiKey != null && !apiKey.isBlank()
-                && !apiKey.contains("placeholder");
         return Result.ok(new AiHealth(
                 properties.getFeature().isEnabled(),
-                modelConfigured,
+                modelKey.configured(),
                 properties.getModelName(),
                 "in=" + properties.getPricing().getInputPer1k()
                         + ",out=" + properties.getPricing().getOutputPer1k(),
@@ -111,5 +115,17 @@ public class AiController {
         return Result.ok(java.util.Map.of(
                 "circuitOpen", gate.isCircuitOpen(),
                 "enabled", properties.getFeature().isEnabled()));
+    }
+
+    /**
+     * 自然语言建申请（docs/03 3.11 {@code POST /ai/pr/draft}，T3.1）。
+     *
+     * <p>只出草稿、**不落库**：落库走 {@code POST /pr/requisitions}，由前端把草稿
+     * 填进表单后提交（{@code source=AI}）。这样"AI 填错一行"只是改个输入框，
+     * 不会在库里留下一条要作废的单据。
+     */
+    @PostMapping("/pr/draft")
+    public Result<PrDraftView> prDraft(@Valid @RequestBody PrDraftRequest request) {
+        return Result.ok(prDraftService.draft(request.text()));
     }
 }
