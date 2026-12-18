@@ -17,6 +17,10 @@ import com.procuremate.ai.tool.ErpTools;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.common.web.TraceIdFilter;
+import com.procuremate.kb.api.dto.KbSearchRequest;
+import com.procuremate.kb.api.dto.KbSearchResponse;
+import com.procuremate.kb.service.KbService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
@@ -70,6 +74,8 @@ public class AiChatService {
     private final AiConversationRepository conversationRepository;
     private final AiMessageRepository messageRepository;
     private final AiProperties properties;
+    private final KbService kbService;
+    private final ObjectMapper objectMapper;
 
     public AiChatService(@Qualifier("chatClient") ChatClient chatClient,
                          ChatMemory chatMemory,
@@ -79,7 +85,9 @@ public class AiChatService {
                          ErpTools erpTools,
                          AiConversationRepository conversationRepository,
                          AiMessageRepository messageRepository,
-                         @Qualifier("aiProperties") AiProperties properties) {
+                         @Qualifier("aiProperties") AiProperties properties,
+                         KbService kbService,
+                         ObjectMapper objectMapper) {
         this.chatClient = chatClient;
         this.chatMemory = chatMemory;
         this.gate = gate;
@@ -89,6 +97,8 @@ public class AiChatService {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.properties = properties;
+        this.kbService = kbService;
+        this.objectMapper = objectMapper;
     }
 
     /** 会话列表：只回当前用户自己的会话。 */
@@ -172,8 +182,58 @@ public class AiChatService {
             return emitter;
         }
 
+        String systemPrompt = promptLoader.get(scene);
+        List<KbSearchResponse.Hit> ragHits = null;
+
+        // RAG 分支（docs/05 5.5，scene=KB_QA）：检索 → 命中则拼 <context> 并回显 citation；
+        // 无命中或全部低于阈值 → 固定话术，**跳过模型调用**（docs/04 S-6「兜底」）。
+        if (scene == AiScene.KB_QA) {
+            try {
+                ragHits = kbService.search(new KbSearchRequest(request.message(), null, null)).hits();
+            } catch (BizException e) {
+                lease.close();
+                meter.recordFailure(logRow, e.getErrorCode().code(), System.currentTimeMillis() - startedAt);
+                sendError(emitter, e.getErrorCode().code(), "检索服务暂不可用");
+                emitter.complete();
+                return emitter;
+            } catch (RuntimeException e) {
+                lease.close();
+                meter.recordFailure(logRow, ErrorCode.AI_UNAVAILABLE.code(), System.currentTimeMillis() - startedAt);
+                log.warn("KB 检索失败: {}", e.toString());
+                sendError(emitter, ErrorCode.AI_UNAVAILABLE.code(), "检索服务暂不可用");
+                emitter.complete();
+                return emitter;
+            }
+
+            if (ragHits.isEmpty()) {
+                // 不进 LLM：只发固定话术，仍按"成功的一轮"落 assistant 消息（citations=[]）并写 done。
+                gate.onSuccess();
+                String answer = KbQaSupport.NO_EVIDENCE;
+                try {
+                    send(emitter, "delta", Map.of("text", answer));
+                } catch (RuntimeException e) {
+                    failStream(emitter, finished, logRow, ErrorCode.AI_UNAVAILABLE,
+                            ErrorCode.AI_UNAVAILABLE.message(), startedAt, lease);
+                    return emitter;
+                }
+                finish(emitter, finished, conversation, logRow, answer, true, null, startedAt, lease, ragHits);
+                return emitter;
+            }
+
+            for (int i = 0; i < ragHits.size(); i++) {
+                try {
+                    send(emitter, "citation", KbQaSupport.citation(i + 1, ragHits.get(i)));
+                } catch (RuntimeException e) {
+                    failStream(emitter, finished, logRow, ErrorCode.AI_UNAVAILABLE,
+                            ErrorCode.AI_UNAVAILABLE.message(), startedAt, lease);
+                    return emitter;
+                }
+            }
+            systemPrompt = KbQaSupport.systemWithContext(systemPrompt, ragHits, KbQaSupport.MAX_HIT_CHARS);
+        }
+
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
-                .system(promptLoader.get(scene))
+                .system(systemPrompt)
                 .user(request.message())
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, String.valueOf(conversation.getId())))
                 .advisors(a -> a.param(TokenMeterAdvisor.CTX_LOG, logRow));
@@ -183,7 +243,7 @@ public class AiChatService {
             spec = spec.tools(erpTools);
         }
 
-        pump(emitter, finished, conversation, logRow, spec, lease, startedAt);
+        pump(emitter, finished, conversation, logRow, spec, lease, startedAt, ragHits);
         return emitter;
     }
 
@@ -203,7 +263,7 @@ public class AiChatService {
      */
     private void pump(SseEmitter emitter, AtomicBoolean finished, AiConversation conversation,
                       AiCallLog logRow, ChatClient.ChatClientRequestSpec spec,
-                      AiGate.Lease lease, long startedAt) {
+                      AiGate.Lease lease, long startedAt, List<KbSearchResponse.Hit> ragHits) {
         StringBuilder answer = new StringBuilder();
         spec.stream().chatClientResponse()
                 .timeout(Duration.ofMillis(properties.getLimits().getTimeoutMs()))
@@ -222,10 +282,10 @@ public class AiChatService {
                 })
                 .doOnComplete(() -> {
                     gate.onSuccess();
-                    finish(emitter, finished, conversation, logRow, answer.toString(), true, null, startedAt, lease);
+                    finish(emitter, finished, conversation, logRow, answer.toString(), true, null, startedAt, lease, ragHits);
                 })
                 .onErrorResume(error -> {
-                    finish(emitter, finished, conversation, logRow, answer.toString(), false, error, startedAt, lease);
+                    finish(emitter, finished, conversation, logRow, answer.toString(), false, error, startedAt, lease, ragHits);
                     return Flux.empty();
                 })
                 .subscribe();
@@ -263,7 +323,7 @@ public class AiChatService {
      */
     private void finish(SseEmitter emitter, AtomicBoolean finished, AiConversation conversation,
                         AiCallLog logRow, String answer, boolean success, Throwable error,
-                        long startedAt, AiGate.Lease lease) {
+                        long startedAt, AiGate.Lease lease, List<KbSearchResponse.Hit> ragHits) {
         if (!success) {
             ErrorCode code = error instanceof BizException biz ? biz.getErrorCode() : ErrorCode.AI_UNAVAILABLE;
             log.warn("AI 流式失败: code={}, err={}", code.code(), error == null ? "" : error.toString());
@@ -276,7 +336,7 @@ public class AiChatService {
         }
         long latency = System.currentTimeMillis() - startedAt;
         try {
-            saveAssistantMessage(conversation, answer, logRow);
+            saveAssistantMessage(conversation, answer, logRow, ragHits);
             send(emitter, "done", Map.of(
                     "tokenIn", logRow.getTokenIn() == null ? 0 : logRow.getTokenIn(),
                     "tokenOut", logRow.getTokenOut() == null ? 0 : logRow.getTokenOut(),
@@ -316,12 +376,22 @@ public class AiChatService {
         }
     }
 
-    private void saveAssistantMessage(AiConversation conversation, String answer, AiCallLog logRow) {
+    private void saveAssistantMessage(AiConversation conversation, String answer, AiCallLog logRow,
+                                      List<KbSearchResponse.Hit> ragHits) {
         try {
             AiMessage row = new AiMessage();
             row.setConversationId(conversation.getId());
             row.setRole("assistant");
             row.setContent(answer);
+            // 只有 KB_QA 分支才写 citations：非 RAG 场景保持 NULL，不伪造空数组
+            if (ragHits != null) {
+                try {
+                    row.setCitations(objectMapper.writeValueAsString(KbQaSupport.citations(ragHits)));
+                } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                    log.warn("citations 序列化失败: {}", e.toString());
+                    row.setCitations("[]");
+                }
+            }
             row.setTokenIn(logRow.getTokenIn());
             row.setTokenOut(logRow.getTokenOut());
             messageRepository.save(row);

@@ -5,6 +5,11 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-18 | `KB_QA` 场景怎么接 RAG | 不引入 Spring AI 的 `QuestionAnswerAdvisor`；在 `AiChatService` 里显式调 `KbService.search`，再由 `KbQaSupport` 把命中拼成 `<context>` 追加到 `system` | `QuestionAnswerAdvisor` 会把检索内容拼进 user 消息并走自己的模板，既改写用户原文、又难以在 SSE 里于 `delta` 之前精确逐个发 `citation`。服务端编号（模型只看到 `[n]`）才能保证 `chunkId/documentId/pageNo` 不被模型编造（docs/04 4.6），且无命中时可直接跳过模型 |
+| 2026-12-18 | `KB_QA` 检索无命中 / 检索服务失败怎么办 | 无命中 → 固定话术「知识库中未找到相关依据。」直接 `delta → done`，`tokenIn/tokenOut=0`、不调模型；检索抛 `BizException` → `error` 事件沿用其错误码（如 `80002`）、`RuntimeException` → `90001`，并 `recordFailure` 记调用日志，不落 500 | 拒答比让模型在无证据时自由发挥安全；跳过模型省 token 且避免编造。`docs/07` 边界 41 要求 PG/检索不可用时 `KB_QA` 返回"检索服务暂不可用"而其它功能正常，所以必须走 SSE `error` 事件而不是 `GlobalExceptionHandler` |
+| 2026-12-18 | `citations` 何时落库、SSE 里放哪儿 | `citation` 事件在 `meta` 之后、模型 `delta` 之前按命中顺序发（`index` 从 1 连续，`{index,title,pageNo,chunkId,documentId}`）；只有 `KB_QA` 分支把 `citations` 写入 `as_message.citations`，其它场景保持 NULL | 前端按 `meta → citation* → delta* → done` 解析；模型只输出 `[n]`，引用对象由服务端映射。非 RAG 场景写空数组会被误读成"已检索且无引用"，NULL 才表示"未走检索" |
+| 2026-12-18 | RAG 上下文的预算 | 单条切片截断到 `KbQaSupport.MAX_HIT_CHARS=1200` 字符（超长加 `…`），命中条数沿用 `ai.rag.final-top-n`（默认 6）与 `KbService.search` 同口径；`topK` 默认 20、阈值 `ai.rag.similarity-threshold` | 防止一份长文档把上下文吃满；不另设第二套 topN 参数，避免 `/kb/search` 与对话引用条数不一致 |
+| 2026-12-11 | 物料向量存哪儿 | 新建 `vec_item(item_id, embedding)` 独立表，**不复用 `vec_chunk`** | `vec_chunk` 的生命周期挂在文档上（重建/软删时整批删除），物料向量的生命周期挂在主数据上；混在一张表里，一次文档重建就会把 200 条物料向量连带清掉，且 `chunk_id` 与 `item_id` 语义不同没法共存主键 |
 | 2026-12-11 | 物料向量存哪儿 | 新建 `vec_item(item_id, embedding)` 独立表，**不复用 `vec_chunk`** | `vec_chunk` 的生命周期挂在文档上（重建/软删时整批删除），物料向量的生命周期挂在主数据上；混在一张表里，一次文档重建就会把 200 条物料向量连带清掉，且 `chunk_id` 与 `item_id` 语义不同没法共存主键 |
 | 2026-12-11 | 首次去重时向量表还是空的怎么办 | **懒回填**：`dedupe` 入口比对 `vec_item` 条数与 `mdm_item` 条数，不一致就整表重建（200 条几十毫秒） | 放启动期会拖慢冷启动、且主数据日后新增仍会不一致；放单独的运维按钮则"忘了点"就等于功能失效。懒回填把一致性检查放到真正用它的那一刻，代价只有首次请求多几十毫秒 |
 | 2026-12-11 | 模型裁决不可用时，去重接口要不要报错 | **不报错**：返回相似度候选 + `verdict=null` + `degraded=true`，不抛 `90003` | 去重是"帮人工判断"的辅助能力，相似度列表本身就有用；而 `90003` 是"结构化输出失败"的语义，会让前端把整个面板标红。`degraded` 单独表示"没查过/没判过"，避免与"查过且确实没有相似物料"混淆 |

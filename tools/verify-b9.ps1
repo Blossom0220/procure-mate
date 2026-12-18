@@ -109,7 +109,8 @@ Check '未注册场景 → 90009' ($evs2 -contains 'error' -and ($err2 | Convert
 
 # ---------------------------------------------------------------- SSE：模型不可用（无 Key）
 # 本环境 Key 是占位符，模型必然 401 → 期望 meta + error(90001) + done 不出现。
-$sse3 = ChatSse $admin '{"message":"库存有多少","scene":"KB_QA"}'
+# B14 起 KB_QA 走 RAG（无命中直接返回话术），模型不可用用 GENERAL 验证
+$sse3 = ChatSse $admin '{"message":"库存有多少","scene":"GENERAL"}'
 $evs3 = SseEvents $sse3.text
 $err3 = SseDataOf $sse3.text 'error'
 Check '模型不可用 → error 且无 done' ($sse3.ok -and ($evs3 -contains 'error') -and -not ($evs3 -contains 'done')) ($evs3 -join ',')
