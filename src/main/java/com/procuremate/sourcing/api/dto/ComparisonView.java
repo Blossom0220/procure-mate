@@ -10,8 +10,9 @@ import java.util.List;
 /**
  * 比价表（docs/03 3.6 {@code GET /sourcing/rfqs/{id}/comparison}）。
  *
- * <p>{@code aiRecommendation} 在 S1 恒为 {@code null}（AI 推荐属于 S5），保留字段是为了
- * 让前端按最终契约开发，不必等 S5 再改结构。
+ * <p>{@code aiRecommendation} 在比价端点恒为 {@code null}（比价是只读、幂等的接口，
+ * 不触发模型）；S5 的 AI 推荐走 {@code POST /ai/sourcing/recommend}（docs/03 3.11），
+ * 两者共用一个响应结构。
  *
  * <p>{@code score / onTimeRate / qualityRate} 是字符串：契约里就是 {@code "92.5"} 这种形式，
  * 且比率要避免 {@code 0.9600} 与 {@code 0.96} 的展示差异。
@@ -41,11 +42,12 @@ public record ComparisonView(
             boolean isRecommended) {
     }
 
-    /** S5 才由模型填充；S1 恒为 null。 */
+    /** S5 由 {@code POST /ai/sourcing/recommend} 填充；比价端点恒为 null。 */
     public record AiRecommendation(String supplierCode, String reason, String risk,
                                    ScoreDetail scoreDetail) {
     }
 
-    public record ScoreDetail(String price, String delivery, String quality, String weighted) {
+    /** 规则加权分的四个分项（契约给的是数值，故用 BigDecimal 而不是字符串）。 */
+    public record ScoreDetail(BigDecimal price, BigDecimal delivery, BigDecimal quality, BigDecimal weighted) {
     }
 }

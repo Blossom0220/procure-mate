@@ -562,6 +562,7 @@ create table as_ai_call_log (
   cost       decimal(12,6) not null default 0,
   latency_ms int           not null default 0,
   tool_chain json          null,
+  detail     json          null,
   is_success tinyint(1)    not null default 1,
   error_code varchar(16)   null,
   created_at datetime(3)   not null default current_timestamp(3),

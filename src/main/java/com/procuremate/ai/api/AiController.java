@@ -8,12 +8,15 @@ import com.procuremate.ai.api.dto.DedupeRequest;
 import com.procuremate.ai.api.dto.DedupeView;
 import com.procuremate.ai.api.dto.PrDraftRequest;
 import com.procuremate.ai.api.dto.PrDraftView;
+import com.procuremate.ai.api.dto.RecommendRequest;
 import com.procuremate.ai.config.AiProperties;
 import com.procuremate.ai.config.ModelKey;
 import com.procuremate.ai.service.AiChatService;
 import com.procuremate.ai.service.AiGate;
 import com.procuremate.ai.service.ItemDedupeService;
 import com.procuremate.ai.service.PrDraftService;
+import com.procuremate.ai.service.SourcingRecommendService;
+import com.procuremate.sourcing.api.dto.ComparisonView;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.security.CurrentUser;
 import com.procuremate.common.security.RequireRole;
@@ -48,6 +51,7 @@ public class AiController {
     private final AiGate gate;
     private final PrDraftService prDraftService;
     private final ItemDedupeService itemDedupeService;
+    private final SourcingRecommendService sourcingRecommendService;
     private final AiProperties properties;
     private final ModelKey modelKey;
 
@@ -55,12 +59,14 @@ public class AiController {
                         AiGate gate,
                         PrDraftService prDraftService,
                         ItemDedupeService itemDedupeService,
+                        SourcingRecommendService sourcingRecommendService,
                         @Qualifier("aiProperties") AiProperties properties,
                         ModelKey modelKey) {
         this.chatService = chatService;
         this.gate = gate;
         this.prDraftService = prDraftService;
         this.itemDedupeService = itemDedupeService;
+        this.sourcingRecommendService = sourcingRecommendService;
         this.properties = properties;
         this.modelKey = modelKey;
     }
@@ -146,6 +152,18 @@ public class AiController {
     @PostMapping("/items/dedupe")
     public Result<DedupeView> dedupe(@Valid @RequestBody DedupeRequest request) {
         return Result.ok(itemDedupeService.dedupe(request));
+    }
+
+    /**
+     * 比价推荐（docs/03 3.11 {@code POST /ai/sourcing/recommend}，T5.2）。
+     *
+     * <p>规则先算加权分定下推荐供应商，模型只写理由与风险；模型不可用、未配 Key
+     * 或两次输出不合规时降级为规则结论 + 模板文案（不抛错）。
+     */
+    @PostMapping("/sourcing/recommend")
+    public Result<ComparisonView.AiRecommendation> sourcingRecommend(
+            @Valid @RequestBody RecommendRequest request) {
+        return Result.ok(sourcingRecommendService.recommend(request.rfqId()));
     }
 
     /**

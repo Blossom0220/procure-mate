@@ -10,7 +10,7 @@ import lombok.Setter;
 import java.math.BigDecimal;
 
 /**
- * AI 调用审计（{@code as_ai_call_log}，V1 建表 + V6 补 cost/tool_chain/is_success/error_code）。
+ * AI 调用审计（{@code as_ai_call_log}，V1 建表 + V6 补索引 + V9 补 detail）。
  *
  * <p>失败调用**也要落**：错误码分布是排查"AI 为什么不好用"的第一手数据（docs/04 4.10）。
  * {@code cost} 是按 {@code ai.pricing} 折算的估算值，不是账单。
@@ -44,6 +44,10 @@ public class AiCallLog extends BaseEntity {
 
     @Column(name = "tool_chain", columnDefinition = "json")
     private String toolChain;
+
+    /** 结构化留痕：例如 B15b 模型返回的 supplierCode 与规则不一致时丢弃原因（docs/04 4.10）。 */
+    @Column(name = "detail", columnDefinition = "json")
+    private String detail;
 
     @Column(name = "is_success", nullable = false)
     private Boolean isSuccess = Boolean.TRUE;
