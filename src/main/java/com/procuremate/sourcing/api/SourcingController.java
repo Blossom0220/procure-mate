@@ -53,14 +53,6 @@ public class SourcingController {
         return Result.ok(sourcingService.recordQuote(id, request));
     }
 
-    /** S1 不实现 OCR，固定返回 80005（docs/03 3.6 表注）。 */
-    @PostMapping("/{id}/quotes/ocr")
-    @RequireRole({Roles.ADMIN, Roles.BUYER_MANAGER, Roles.BUYER})
-    public Result<RfqView> ocr(@PathVariable Long id) {
-        sourcingService.rejectOcr(id);
-        return Result.ok(null);
-    }
-
     @GetMapping("/{id}/comparison")
     public Result<ComparisonView> comparison(@PathVariable Long id) {
         return Result.ok(sourcingService.comparison(id));

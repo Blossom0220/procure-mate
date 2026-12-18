@@ -457,12 +457,6 @@ public class SourcingService {
         return detail(rfqId);
     }
 
-    /** OCR 属于 S5，S1 明确返回 80005，避免前端误以为已经支持。 */
-    public void rejectOcr(Long rfqId) {
-        requireRfq(rfqId);
-        throw new BizException(ErrorCode.QUOTE_OCR_FAILED, "S1 阶段不支持报价单识别，请使用手工录入", null);
-    }
-
     // ------------------------------------------------------------------ 内部
 
     private ScRfq requireRfq(Long id) {

@@ -1,4 +1,4 @@
-# B3 PR 模块端到端验证
+﻿# B3 PR 模块端到端验证
 # 运行方式（必须，二选一）：
 #   1) powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify-b3.ps1
 #   2) 若被"未数字签名"拦截，先复制成 .ps1.bak 再用 -File 运行

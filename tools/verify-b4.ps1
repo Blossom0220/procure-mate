@@ -259,10 +259,9 @@ $rfq4 = $r.data.id
 $r = Call $buyer 'Get' "/sourcing/rfqs/$rfq4/comparison" ''
 Check '比价：尚无报价 -> 40003/409' ($r.status -eq 409 -and $r.code -eq '40003') "status=$($r.status) code=$($r.code)"
 
-# ---------------------------------------------------------------- OCR 占位
-$r = Call $buyer 'Post' "/sourcing/rfqs/$rfq4/quotes/ocr" '{"fileId":"QUOTE-0001"}'
-Check 'OCR 上传（S1 占位）-> 80005/422' ($r.status -eq 422 -and $r.code -eq '80005') "status=$($r.status) code=$($r.code)"
-Check 'OCR：message 给出替代路径' ($r.message.Contains('手工录入')) "message=$($r.message)"
+# ---------------------------------------------------------------- OCR
+# B15a 起 /quotes/ocr 由 ai 包的 QuoteOcrController 实现（multipart file），
+# 覆盖校验/无 Key 等用例见 tools/verify-b15.ps1，这里不再断言 S1 占位 80005。
 
 # ---------------------------------------------------------------- 权限与录入校验
 $prA = NewApprovedPr
