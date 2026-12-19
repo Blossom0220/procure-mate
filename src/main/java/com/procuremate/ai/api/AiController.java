@@ -1,6 +1,8 @@
 package com.procuremate.ai.api;
 
 import com.procuremate.ai.api.dto.AiHealth;
+import com.procuremate.ai.api.dto.AnomalyExplainRequest;
+import com.procuremate.ai.api.dto.AnomalyExplainView;
 import com.procuremate.ai.api.dto.ChatRequest;
 import com.procuremate.ai.api.dto.ConversationDetail;
 import com.procuremate.ai.api.dto.ConversationView;
@@ -12,6 +14,7 @@ import com.procuremate.ai.api.dto.RecommendRequest;
 import com.procuremate.ai.config.AiProperties;
 import com.procuremate.ai.config.ModelKey;
 import com.procuremate.ai.service.AiChatService;
+import com.procuremate.ai.service.AnomalyExplainService;
 import com.procuremate.ai.service.AiGate;
 import com.procuremate.ai.service.ItemDedupeService;
 import com.procuremate.ai.service.PrDraftService;
@@ -52,6 +55,7 @@ public class AiController {
     private final PrDraftService prDraftService;
     private final ItemDedupeService itemDedupeService;
     private final SourcingRecommendService sourcingRecommendService;
+    private final AnomalyExplainService anomalyExplainService;
     private final AiProperties properties;
     private final ModelKey modelKey;
 
@@ -60,6 +64,7 @@ public class AiController {
                         PrDraftService prDraftService,
                         ItemDedupeService itemDedupeService,
                         SourcingRecommendService sourcingRecommendService,
+                        AnomalyExplainService anomalyExplainService,
                         @Qualifier("aiProperties") AiProperties properties,
                         ModelKey modelKey) {
         this.chatService = chatService;
@@ -67,6 +72,7 @@ public class AiController {
         this.prDraftService = prDraftService;
         this.itemDedupeService = itemDedupeService;
         this.sourcingRecommendService = sourcingRecommendService;
+        this.anomalyExplainService = anomalyExplainService;
         this.properties = properties;
         this.modelKey = modelKey;
     }
@@ -164,6 +170,18 @@ public class AiController {
     public Result<ComparisonView.AiRecommendation> sourcingRecommend(
             @Valid @RequestBody RecommendRequest request) {
         return Result.ok(sourcingRecommendService.recommend(request.rfqId()));
+    }
+
+    /**
+     * 异常解释（docs/03 3.11 {@code POST /ai/anomaly/explain}，T5.3）。
+     *
+     * <p>异常判定与事实数字由规则引擎算出，模型只写业务解释与跟进动作；
+     * 非异常直接返回 {@code 无异常}，未配 Key 或模型失败降级为规则模板。
+     */
+    @PostMapping("/anomaly/explain")
+    public Result<AnomalyExplainView> anomalyExplain(
+            @Valid @RequestBody AnomalyExplainRequest request) {
+        return Result.ok(anomalyExplainService.explain(request.type(), request.refId()));
     }
 
     /**
