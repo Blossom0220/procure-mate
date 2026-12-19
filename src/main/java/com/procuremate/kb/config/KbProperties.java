@@ -27,6 +27,9 @@ public class KbProperties {
     /** 相似度下限，低于该值丢弃（docs/06 6.4：0.4–0.9）。 */
     private double similarityThreshold = 0.65;
 
+    /** RRF 融合常数 k（docs/06 6.4：60；值越大各名次分差越平缓）。 */
+    private int rrfK = 60;
+
     /** 单文件大小上限，默认 10MB，与 {@code spring.servlet.multipart.max-file-size} 一致。 */
     private long maxFileBytes = 10L * 1024 * 1024;
 

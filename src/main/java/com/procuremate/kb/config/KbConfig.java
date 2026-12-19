@@ -19,8 +19,9 @@ public class KbConfig {
     private static final Logger log = LoggerFactory.getLogger(KbConfig.class);
 
     public KbConfig(KbProperties properties) {
-        log.info("知识库参数: topK={}, finalTopN={}, similarityThreshold={}, maxFileBytes={}",
+        log.info("知识库参数: topK={}, finalTopN={}, similarityThreshold={}, rrfK={}, maxFileBytes={}",
                 properties.getTopK(), properties.getFinalTopN(),
-                properties.getSimilarityThreshold(), properties.getMaxFileBytes());
+                properties.getSimilarityThreshold(), properties.getRrfK(),
+                properties.getMaxFileBytes());
     }
 }

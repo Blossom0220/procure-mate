@@ -34,6 +34,20 @@ import java.util.StringJoiner;
 @Component
 public class ChunkStore {
 
+    /** 三路检索共用的行映射：字段顺序与 {@link #SELECT_COLUMNS} 一致。 */
+    private static final RowMapper<Hit> HIT_MAPPER = (rs, rowNum) -> new Hit(
+            rs.getLong("id"),
+            rs.getLong("document_id"),
+            rs.getInt("chunk_index"),
+            rs.getString("content"),
+            (Integer) rs.getObject("page_no"),
+            (Integer) rs.getObject("char_start"),
+            (Integer) rs.getObject("char_end"),
+            rs.getString("doc_type"),
+            rs.getString("supplier_code"),
+            rs.getString("category_code"),
+            rs.getDouble("score"));
+
     private final JdbcTemplate pg;
 
     public ChunkStore(@Qualifier("pgJdbcTemplate") JdbcTemplate pg) {
@@ -110,44 +124,82 @@ public class ChunkStore {
                 """);
         List<Object> args = new ArrayList<>();
         args.add(toVectorLiteral(queryVector));
-        if (docTypes != null && !docTypes.isEmpty()) {
-            // 不用 = any(?::text[])：JdbcTemplate 传数组要先 createArrayOf，多一层裸 JDBC；
-            // 类型枚举只有 5 个，拼占位符更直观且没有注入面（占位符个数固定由集合大小决定）。
-            sql.append(" and doc_type in (")
-                    .append(placeholders(docTypes.size()))
-                    .append(")");
-            args.addAll(docTypes);
-        }
-        if (supplierCode != null && !supplierCode.isBlank()) {
-            sql.append(" and supplier_code = ?");
-            args.add(supplierCode.strip());
-        }
-        if (categoryCode != null && !categoryCode.isBlank()) {
-            sql.append(" and category_code = ?");
-            args.add(categoryCode.strip());
-        }
+        appendMetadataFilters(sql, args, docTypes, supplierCode, categoryCode);
         sql.append(" order by embedding <=> ?::vector limit ?");
         args.add(toVectorLiteral(queryVector));
         args.add(Math.max(1, topK));
 
-        RowMapper<Hit> mapper = (rs, rowNum) -> new Hit(
-                rs.getLong("id"),
-                rs.getLong("document_id"),
-                rs.getInt("chunk_index"),
-                rs.getString("content"),
-                (Integer) rs.getObject("page_no"),
-                (Integer) rs.getObject("char_start"),
-                (Integer) rs.getObject("char_end"),
-                rs.getString("doc_type"),
-                rs.getString("supplier_code"),
-                rs.getString("category_code"),
-                rs.getDouble("score"));
-
-        List<Hit> hits = pg.query(sql.toString(), mapper, args.toArray());
+        List<Hit> hits = pg.query(sql.toString(), HIT_MAPPER, args.toArray());
         if (minScore <= 0) {
             return hits;
         }
         return hits.stream().filter(h -> h.score() >= minScore).toList();
+    }
+
+    /**
+     * 全文召回（docs/04 4.6 在线检索步骤 ③）。
+     *
+     * <p>{@code vec_chunk.tsv} 是 PG 生成列（{@code to_tsvector('simple', content)}），
+     * 走 {@code idx_vec_chunk_tsv} GIN 索引。{@code 'simple'} 配置不做词干还原与停用词，
+     * 对中文主要按空格/标点切词，连续中文段落命中有限；编号/英文代号类查询由
+     * {@link #searchIdentifiers} 精确兜底。{@code score} 为 {@code ts_rank_cd}，
+     * 仅用于本路排序，不进入对外响应（对外用 RRF 分）。
+     */
+    public List<Hit> searchFullText(String query, List<String> docTypes, String supplierCode,
+                                    String categoryCode, int topK) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        String normalized = query.strip();
+        StringBuilder sql = new StringBuilder("""
+                select id, document_id, chunk_index, content, page_no, char_start, char_end,
+                       doc_type, supplier_code, category_code,
+                       ts_rank_cd(tsv, plainto_tsquery('simple', ?)) as score
+                from vec_chunk
+                where tsv @@ plainto_tsquery('simple', ?)
+                """);
+        List<Object> args = new ArrayList<>();
+        args.add(normalized);
+        args.add(normalized);
+        appendMetadataFilters(sql, args, docTypes, supplierCode, categoryCode);
+        sql.append(" order by score desc, id asc limit ?");
+        args.add(Math.max(1, topK));
+        return pg.query(sql.toString(), HIT_MAPPER, args.toArray());
+    }
+
+    /**
+     * 编号精确召回：对查询中抽出的每个编号在 {@code content} 上做大小写不敏感
+     * {@code ILIKE}（多个编号 OR），命中分数固定 1.0，仅用于排序占位。
+     *
+     * <p>LIKE 通配符（{@code %}、{@code _}）与转义符 {@code \} 都先转义并声明
+     * {@code ESCAPE '\'}，避免编号里的下划线被当作通配符误命中。
+     * 排序按 {@code id} 保底稳定——编号类查询命中很少，不需要像向量那样排序，
+     * 真正的顺序由 {@link com.procuremate.kb.service.HybridRetriever} 的 RRF 决定。
+     */
+    public List<Hit> searchIdentifiers(List<String> identifiers, List<String> docTypes,
+                                       String supplierCode, String categoryCode, int topK) {
+        if (identifiers == null || identifiers.isEmpty()) {
+            return List.of();
+        }
+        StringBuilder sql = new StringBuilder("""
+                select id, document_id, chunk_index, content, page_no, char_start, char_end,
+                       doc_type, supplier_code, category_code, 1.0 as score
+                from vec_chunk
+                where (
+                """);
+        List<Object> args = new ArrayList<>();
+        for (int i = 0; i < identifiers.size(); i++) {
+            if (i > 0) {
+                sql.append(" or ");
+            }
+            sql.append("content ilike ? escape '\\'");
+            args.add("%" + escapeLike(identifiers.get(i)) + "%");
+        }
+        sql.append(")");
+        appendMetadataFilters(sql, args, docTypes, supplierCode, categoryCode);
+        sql.append(" order by id asc limit ?");
+        args.add(Math.max(1, topK));
+        return pg.query(sql.toString(), HIT_MAPPER, args.toArray());
     }
 
     /** 文档当前切片数：重建后与 {@code kb_document.chunk_count} 对账用。 */
@@ -177,6 +229,38 @@ public class ChunkStore {
             joiner.add(Float.isFinite(value) ? Float.toString(value) : "0");
         }
         return joiner.toString();
+    }
+
+    /** 转义 ILIKE 模式中的通配符与转义符本身（配合 {@code ESCAPE '\'}）。 */
+    static String escapeLike(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+    }
+
+    /**
+     * 追加元数据过滤条件。不用 {@code = any(?::text[])}：JdbcTemplate 传数组要先
+     * createArrayOf，多一层裸 JDBC；类型枚举只有 5 个，拼占位符更直观且没有注入面
+     * （占位符个数固定由集合大小决定）。
+     */
+    private static void appendMetadataFilters(StringBuilder sql, List<Object> args,
+                                              List<String> docTypes, String supplierCode,
+                                              String categoryCode) {
+        if (docTypes != null && !docTypes.isEmpty()) {
+            sql.append(" and doc_type in (").append(placeholders(docTypes.size())).append(")");
+            args.addAll(docTypes);
+        }
+        if (supplierCode != null && !supplierCode.isBlank()) {
+            sql.append(" and supplier_code = ?");
+            args.add(supplierCode.strip());
+        }
+        if (categoryCode != null && !categoryCode.isBlank()) {
+            sql.append(" and category_code = ?");
+            args.add(categoryCode.strip());
+        }
     }
 
     private static String placeholders(int count) {
