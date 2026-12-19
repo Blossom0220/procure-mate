@@ -4,6 +4,7 @@ import com.procuremate.pr.domain.PrRequisition;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /**
@@ -17,4 +18,7 @@ public interface PrRequisitionRepository
         extends JpaRepository<PrRequisition, Long>, JpaSpecificationExecutor<PrRequisition> {
 
     Optional<PrRequisition> findByIdAndRequesterId(Long id, Long requesterId);
+
+    /** 周报统计：区间内新建的采购申请数（全部状态）。 */
+    long countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(LocalDateTime from, LocalDateTime to);
 }

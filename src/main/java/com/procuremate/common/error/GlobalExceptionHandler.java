@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -49,6 +50,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Result<Object>> handleOptimistic(OptimisticLockingFailureException e) {
         ErrorCode ec = ErrorCode.OPTIMISTIC_LOCK;
         return ResponseEntity.status(ec.httpStatus()).body(Result.fail(ec.code(), ec.message()));
+    }
+
+    /** 请求体不是合法 JSON 或日期等字段格式错误：统一按参数错误返回，避免落成 500。 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Result<Object>> handleUnreadable(HttpMessageNotReadableException e) {
+        ErrorCode ec = ErrorCode.PARAM_INVALID;
+        return ResponseEntity.status(ec.httpStatus()).body(Result.fail(ec.code(), "请求体格式错误"));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

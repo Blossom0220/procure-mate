@@ -11,6 +11,8 @@ import com.procuremate.ai.api.dto.DedupeView;
 import com.procuremate.ai.api.dto.PrDraftRequest;
 import com.procuremate.ai.api.dto.PrDraftView;
 import com.procuremate.ai.api.dto.RecommendRequest;
+import com.procuremate.ai.api.dto.WeeklyReportRequest;
+import com.procuremate.ai.api.dto.WeeklyReportView;
 import com.procuremate.ai.config.AiProperties;
 import com.procuremate.ai.config.ModelKey;
 import com.procuremate.ai.service.AiChatService;
@@ -19,6 +21,7 @@ import com.procuremate.ai.service.AiGate;
 import com.procuremate.ai.service.ItemDedupeService;
 import com.procuremate.ai.service.PrDraftService;
 import com.procuremate.ai.service.SourcingRecommendService;
+import com.procuremate.ai.service.WeeklyReportService;
 import com.procuremate.sourcing.api.dto.ComparisonView;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.security.CurrentUser;
@@ -56,6 +59,7 @@ public class AiController {
     private final ItemDedupeService itemDedupeService;
     private final SourcingRecommendService sourcingRecommendService;
     private final AnomalyExplainService anomalyExplainService;
+    private final WeeklyReportService weeklyReportService;
     private final AiProperties properties;
     private final ModelKey modelKey;
 
@@ -63,9 +67,10 @@ public class AiController {
                         AiGate gate,
                         PrDraftService prDraftService,
                         ItemDedupeService itemDedupeService,
-                        SourcingRecommendService sourcingRecommendService,
-                        AnomalyExplainService anomalyExplainService,
-                        @Qualifier("aiProperties") AiProperties properties,
+                         SourcingRecommendService sourcingRecommendService,
+                         AnomalyExplainService anomalyExplainService,
+                         WeeklyReportService weeklyReportService,
+                         @Qualifier("aiProperties") AiProperties properties,
                         ModelKey modelKey) {
         this.chatService = chatService;
         this.gate = gate;
@@ -73,6 +78,7 @@ public class AiController {
         this.itemDedupeService = itemDedupeService;
         this.sourcingRecommendService = sourcingRecommendService;
         this.anomalyExplainService = anomalyExplainService;
+        this.weeklyReportService = weeklyReportService;
         this.properties = properties;
         this.modelKey = modelKey;
     }
@@ -182,6 +188,17 @@ public class AiController {
     public Result<AnomalyExplainView> anomalyExplain(
             @Valid @RequestBody AnomalyExplainRequest request) {
         return Result.ok(anomalyExplainService.explain(request.type(), request.refId()));
+    }
+
+    /**
+     * 采购周报（docs/03 3.11 {@code POST /ai/report/weekly}，T5.4）。
+     *
+     * <p>统计数字由系统直查数据库算好，模型只把事实组织成可渲染的 Markdown；
+     * 未配 Key 或模型失败时降级为规则模板，{@code stats} 永取系统结果。
+     */
+    @PostMapping("/report/weekly")
+    public Result<WeeklyReportView> weeklyReport(@Valid @RequestBody WeeklyReportRequest request) {
+        return Result.ok(weeklyReportService.report(request.from(), request.to()));
     }
 
     /**
