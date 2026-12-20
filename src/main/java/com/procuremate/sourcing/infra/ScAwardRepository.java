@@ -10,6 +10,9 @@ public interface ScAwardRepository extends JpaRepository<ScAward, Long> {
 
     List<ScAward> findByRfqIdOrderByItemIdAsc(Long rfqId);
 
+    /** 列表页批量取定标数。 */
+    List<ScAward> findByRfqIdInOrderByRfqIdAscItemIdAsc(List<Long> rfqIds);
+
     Optional<ScAward> findByRfqIdAndItemId(Long rfqId, Long itemId);
 
     boolean existsByRfqIdAndSupplierCode(Long rfqId, String supplierCode);

@@ -1,6 +1,8 @@
 package com.procuremate.sourcing.service;
 
 import com.procuremate.common.api.Money;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.mdm.api.dto.SupplierScore;
@@ -11,11 +13,13 @@ import com.procuremate.pr.domain.PrLine;
 import com.procuremate.pr.domain.PrRequisition;
 import com.procuremate.pr.domain.PrStatus;
 import com.procuremate.pr.infra.PrLineRepository;
+import com.procuremate.pr.infra.PrRequisitionRepository;
 import com.procuremate.pr.service.PrService;
 import com.procuremate.sourcing.api.dto.AwardRequest;
 import com.procuremate.sourcing.api.dto.ComparisonView;
 import com.procuremate.sourcing.api.dto.QuoteRequest;
 import com.procuremate.sourcing.api.dto.RfqCreateRequest;
+import com.procuremate.sourcing.api.dto.RfqListItem;
 import com.procuremate.sourcing.api.dto.RfqView;
 import com.procuremate.sourcing.domain.QuoteStatus;
 import com.procuremate.sourcing.domain.RfqStatus;
@@ -30,6 +34,11 @@ import com.procuremate.sourcing.infra.ScQuoteLineRepository;
 import com.procuremate.sourcing.infra.ScQuoteRepository;
 import com.procuremate.sourcing.infra.ScRfqLineRepository;
 import com.procuremate.sourcing.infra.ScRfqRepository;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -47,6 +56,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -78,6 +88,7 @@ public class SourcingService {
     private final RfqSupplierStore supplierStore;
     private final PrService prService;
     private final PrLineRepository prLineRepository;
+    private final PrRequisitionRepository requisitionRepository;
     private final MdmService mdmService;
     private final BizSeqGenerator seqGenerator;
 
@@ -89,6 +100,7 @@ public class SourcingService {
                            RfqSupplierStore supplierStore,
                            PrService prService,
                            PrLineRepository prLineRepository,
+                           PrRequisitionRepository requisitionRepository,
                            MdmService mdmService,
                            BizSeqGenerator seqGenerator) {
         this.rfqRepository = rfqRepository;
@@ -99,6 +111,7 @@ public class SourcingService {
         this.supplierStore = supplierStore;
         this.prService = prService;
         this.prLineRepository = prLineRepository;
+        this.requisitionRepository = requisitionRepository;
         this.mdmService = mdmService;
         this.seqGenerator = seqGenerator;
     }
@@ -144,6 +157,48 @@ public class SourcingService {
     }
 
     // ------------------------------------------------------------------ 详情
+
+    /**
+     * 询价单列表（前端需求补充，docs/03 3.6 原契约只有详情端点）。
+     *
+     * <p>条件：{@code prId} 等值、{@code status} 等值（去空格转大写）、{@code keyword} 对单号模糊。
+     * 排序固定为创建时间倒序、主键倒序，与 PR/PO 列表保持一致；返回轻量汇总行，不拉报价明细。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<RfqListItem> list(Long prId, String status, String keyword, PageQuery pageQuery) {
+        Page<ScRfq> page = rfqRepository.findAll(filter(prId, status, keyword),
+                PageRequest.of(pageQuery.page() - 1, pageQuery.size(),
+                        Sort.by("createdAt").descending().and(Sort.by("id").descending())));
+        List<ScRfq> content = page.getContent();
+        if (content.isEmpty()) {
+            return PageResult.of(List.of(), page.getTotalElements(), pageQuery.page(), pageQuery.size());
+        }
+
+        List<Long> ids = content.stream().map(ScRfq::getId).toList();
+        List<Long> prIds = content.stream().map(ScRfq::getPrId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> prNoById = prIds.isEmpty() ? Map.of()
+                : requisitionRepository.findAllById(prIds).stream()
+                .collect(Collectors.toMap(PrRequisition::getId,
+                        r -> r.getNo() == null ? "" : r.getNo(), (a, b) -> a));
+
+        Map<Long, Long> lineCounts = rfqLineRepository.findByRfqIdInOrderByRfqIdAscLineNoAsc(ids).stream()
+                .collect(Collectors.groupingBy(ScRfqLine::getRfqId, Collectors.counting()));
+        Map<Long, Long> quoteCounts = quoteRepository.findByRfqIdInOrderByRfqIdAscSupplierCodeAsc(ids).stream()
+                .collect(Collectors.groupingBy(ScQuote::getRfqId, Collectors.counting()));
+        Map<Long, Long> awardCounts = awardRepository.findByRfqIdInOrderByRfqIdAscItemIdAsc(ids).stream()
+                .collect(Collectors.groupingBy(ScAward::getRfqId, Collectors.counting()));
+        Map<Long, List<String>> supplierCodes = supplierStore.codesFor(ids);
+
+        List<RfqListItem> items = content.stream().map(rfq -> new RfqListItem(
+                rfq.getId(), rfq.getNo(), rfq.getPrId(), prNoById.get(rfq.getPrId()),
+                rfq.getStatus(), rfq.getDeadline(), rfq.getCreatedBy(), rfq.getCreatedAt(),
+                rfq.getVersion(), supplierCodes.getOrDefault(rfq.getId(), List.of()),
+                lineCounts.getOrDefault(rfq.getId(), 0L).intValue(),
+                quoteCounts.getOrDefault(rfq.getId(), 0L).intValue(),
+                awardCounts.getOrDefault(rfq.getId(), 0L).intValue())).toList();
+        return PageResult.of(items, page.getTotalElements(), pageQuery.page(), pageQuery.size());
+    }
 
     @Transactional(readOnly = true)
     public RfqView detail(Long id) {
@@ -458,6 +513,23 @@ public class SourcingService {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    private Specification<ScRfq> filter(Long prId, String status, String keyword) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (prId != null) {
+                predicates.add(cb.equal(root.get("prId"), prId));
+            }
+            if (status != null && !status.isBlank()) {
+                predicates.add(cb.equal(root.get("status"), status.strip().toUpperCase()));
+            }
+            if (keyword != null && !keyword.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("no")),
+                        "%" + keyword.strip().toLowerCase() + "%"));
+            }
+            return predicates.isEmpty() ? cb.conjunction() : cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
 
     private ScRfq requireRfq(Long id) {
         return rfqRepository.findById(id)

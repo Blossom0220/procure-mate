@@ -1,6 +1,8 @@
 package com.procuremate.sourcing.api;
 
 import com.procuremate.common.api.Result;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.audit.Audit;
 import com.procuremate.common.security.RequireRole;
 import com.procuremate.common.security.Roles;
@@ -8,6 +10,7 @@ import com.procuremate.sourcing.api.dto.AwardRequest;
 import com.procuremate.sourcing.api.dto.ComparisonView;
 import com.procuremate.sourcing.api.dto.QuoteRequest;
 import com.procuremate.sourcing.api.dto.RfqCreateRequest;
+import com.procuremate.sourcing.api.dto.RfqListItem;
 import com.procuremate.sourcing.api.dto.RfqView;
 import com.procuremate.sourcing.service.SourcingService;
 import jakarta.validation.Valid;
@@ -16,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -39,6 +43,16 @@ public class SourcingController {
     @Audit(action = "RFQ_CREATE", entityType = "RFQ", entityId = "#result.data().id()")
     public Result<RfqView> create(@RequestBody @Valid RfqCreateRequest request) {
         return Result.ok(sourcingService.create(request));
+    }
+
+    /** 询价单列表（前端开发补充；docs/03 3.6 原有 6 个 RFQ 端点之外新增的只读查询）。 */
+    @GetMapping
+    public Result<PageResult<RfqListItem>> list(@RequestParam(required = false) Long prId,
+                                                 @RequestParam(required = false) String status,
+                                                 @RequestParam(required = false) String keyword,
+                                                 @RequestParam(required = false) Integer page,
+                                                 @RequestParam(required = false) Integer size) {
+        return Result.ok(sourcingService.list(prId, status, keyword, PageQuery.of(page, size)));
     }
 
     @GetMapping("/{id}")

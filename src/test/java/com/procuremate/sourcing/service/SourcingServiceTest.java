@@ -2,6 +2,8 @@ package com.procuremate.sourcing.service;
 
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.mdm.api.dto.SupplierScore;
 import com.procuremate.mdm.api.dto.SupplierView;
 import com.procuremate.mdm.service.MdmService;
@@ -10,10 +12,12 @@ import com.procuremate.pr.domain.PrLine;
 import com.procuremate.pr.domain.PrRequisition;
 import com.procuremate.pr.domain.PrStatus;
 import com.procuremate.pr.infra.PrLineRepository;
+import com.procuremate.pr.infra.PrRequisitionRepository;
 import com.procuremate.pr.service.PrService;
 import com.procuremate.sourcing.api.dto.AwardRequest;
 import com.procuremate.sourcing.api.dto.QuoteRequest;
 import com.procuremate.sourcing.api.dto.RfqCreateRequest;
+import com.procuremate.sourcing.api.dto.RfqListItem;
 import com.procuremate.sourcing.api.dto.RfqView;
 import com.procuremate.sourcing.domain.RfqStatus;
 import com.procuremate.sourcing.domain.ScQuote;
@@ -35,11 +39,16 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -48,6 +57,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -76,6 +86,8 @@ class SourcingServiceTest {
     private PrService prService;
     @Mock
     private PrLineRepository prLineRepository;
+    @Mock
+    private PrRequisitionRepository requisitionRepository;
     @Mock
     private MdmService mdmService;
     @Mock
@@ -125,6 +137,47 @@ class SourcingServiceTest {
     }
 
     // ------------------------------------------------------------------ 建单
+
+    @Test
+    @DisplayName("列表：分页返回汇总行，含 PR 单号、供应商与三类计数")
+    void listReturnsSummaryRows() {
+        when(rfqRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(rfq), PageRequest.of(0, 20), 1));
+        when(requisitionRepository.findAllById(anyList())).thenReturn(List.of(pr));
+        when(rfqLineRepository.findByRfqIdInOrderByRfqIdAscLineNoAsc(anyList())).thenReturn(List.of(rfqLine()));
+        when(quoteRepository.findByRfqIdInOrderByRfqIdAscSupplierCodeAsc(anyList()))
+                .thenReturn(List.of(quoteEntity(70L, "SUP0001", new BigDecimal("0.9000"))));
+        when(awardRepository.findByRfqIdInOrderByRfqIdAscItemIdAsc(anyList())).thenReturn(List.of());
+        when(supplierStore.codesFor(anyList())).thenReturn(Map.of(7L, List.of("SUP0001", "SUP0002")));
+
+        PageResult<RfqListItem> result = sourcingService.list(null, null, null, PageQuery.of(1, 20));
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.items()).hasSize(1);
+        RfqListItem item = result.items().get(0);
+        assertThat(item.no()).isEqualTo("RFQ2026120001");
+        assertThat(item.prNo()).isEqualTo("PR2026120001");
+        assertThat(item.status()).isEqualTo(RfqStatus.QUOTING);
+        assertThat(item.supplierCodes()).containsExactly("SUP0001", "SUP0002");
+        assertThat(item.lineCount()).isEqualTo(1);
+        assertThat(item.quoteCount()).isEqualTo(1);
+        assertThat(item.awardCount()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("列表：空页不触发批量查询")
+    void listEmptyPageSkipsBatches() {
+        when(rfqRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
+
+        PageResult<RfqListItem> result = sourcingService.list(1L, "CLOSED", "RFQ", PageQuery.of(1, 20));
+
+        assertThat(result.items()).isEmpty();
+        assertThat(result.total()).isZero();
+        verify(requisitionRepository, never()).findAllById(anyList());
+        verify(rfqLineRepository, never()).findByRfqIdInOrderByRfqIdAscLineNoAsc(anyList());
+        verify(supplierStore, never()).codesFor(anyList());
+    }
 
     @Test
     @DisplayName("建单：非 APPROVED 的申请单不能询价，报 30001")

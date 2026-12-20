@@ -282,6 +282,40 @@ $wh = Login 'wh01'
 $r = Call $wh 'Post' '/sourcing/rfqs' (RfqJson $prA $invite)
 Check '仓管建单 -> 403/10003' ($r.status -eq 403 -and $r.code -eq '10003') "status=$($r.status) code=$($r.code)"
 
+# ---------------------------------------------------------------- 列表（前端配套）
+$prL = NewApprovedPr
+$r = Call $buyer 'Post' '/sourcing/rfqs' (RfqJson $prL '["SUP0001","SUP0002"]')
+Check '列表准备：建单成功' ($r.status -eq 200 -and $r.code -eq '0') "status=$($r.status) code=$($r.code)"
+$rfqL = $r.data.id
+
+$r = Call $buyer 'Get' '/sourcing/rfqs?page=1&size=5' ''
+Check '列表：200 且返回分页结构' ($r.status -eq 200 -and $r.code -eq '0' -and @($r.data.items).Count -le 5 -and $r.data.page -eq 1 -and $r.data.size -eq 5) "status=$($r.status) code=$($r.code) count=$(@($r.data.items).Count)"
+$firstItem = @($r.data.items)[0]
+Check '列表：单号/PR 单号/状态/供应商字段完整' ($firstItem.PSObject.Properties.Name -contains 'no' -and $firstItem.PSObject.Properties.Name -contains 'prNo' -and $firstItem.PSObject.Properties.Name -contains 'status' -and $firstItem.PSObject.Properties.Name -contains 'supplierCodes') ("fields=$($firstItem.PSObject.Properties.Name -join ',')")
+
+$r = Call $buyer 'Get' "/sourcing/rfqs?prId=$prL" ''
+$li = @($r.data.items)
+Check '列表：按 prId 过滤命中本单唯一' ($r.status -eq 200 -and $r.data.total -eq 1 -and $li.Count -eq 1 -and $li[0].id -eq $rfqL) "status=$($r.status) total=$($r.data.total) id=$($li[0].id)"
+Check '列表：汇总计数与建单一致' ($li[0].status -eq 'DRAFT' -and @($li[0].supplierCodes).Count -eq 2 -and $li[0].quoteCount -eq 0 -and $li[0].awardCount -eq 0 -and $li[0].lineCount -ge 1) ("status=$($li[0].status) suppliers=$(@($li[0].supplierCodes).Count) lines=$($li[0].lineCount)")
+
+$r = Call $buyer 'Get' "/sourcing/rfqs?prId=$prL&status=draft" ''
+Check '列表：按 status 过滤（大小写不敏感）' ($r.status -eq 200 -and $r.data.total -eq 1) "status=$($r.status) total=$($r.data.total)"
+$r = Call $buyer 'Get' "/sourcing/rfqs?prId=$prL&status=closed" ''
+Check '列表：按 status 过滤无匹配为空' ($r.status -eq 200 -and $r.data.total -eq 0 -and @($r.data.items).Count -eq 0) "status=$($r.status) total=$($r.data.total)"
+
+$r = Call $buyer 'Get' "/sourcing/rfqs?keyword=$($li[0].no)" ''
+Check '列表：按单号 keyword 模糊命中' ($r.status -eq 200 -and $r.data.total -eq 1 -and @($r.data.items)[0].id -eq $rfqL) "status=$($r.status) total=$($r.data.total)"
+
+$r = Call $buyer 'Get' '/sourcing/rfqs?page=1&size=999' ''
+Check '列表：size>100 被夹到 100' ($r.status -eq 200 -and $r.data.size -eq 100) "status=$($r.status) size=$($r.data.size)"
+
+$r = Call '' 'Get' '/sourcing/rfqs?page=1&size=5' ''
+Check '列表：未带 token -> 401/10002' ($r.status -eq 401 -and $r.code -eq '10002') "status=$($r.status) code=$($r.code)"
+
+$wh = Login 'wh01'
+$r = Call $wh 'Get' '/sourcing/rfqs?page=1&size=5' ''
+Check '列表：仓管只读可访问 -> 200' ($r.status -eq 200 -and $r.code -eq '0') "status=$($r.status) code=$($r.code)"
+
 # ---------------------------------------------------------------- 汇总
 $fail = @($results | Where-Object { -not $_.pass })
 Write-Host ''
