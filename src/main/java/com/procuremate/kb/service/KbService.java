@@ -53,7 +53,7 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>MySQL 侧文档元数据的增删查（本类）；</li>
  *   <li>切片与向量写 PG（{@link KbIndexService}，异步）；</li>
- *   <li>检索：PG 召回后回 MySQL 补标题并过滤不可见文档（{@link #search}）。</li>
+ *   <li>检索：混合召回（向量 + 全文 + 编号，RRF 融合，{@link HybridRetriever}）后回 MySQL 补标题并过滤不可见文档（{@link #search}）。</li>
  * </ul>
  *
  * <p><b>跨库铁律</b>：{@code vec_chunk} 里没有标题、没有状态，检索 SQL 不能 JOIN。
@@ -72,6 +72,7 @@ public class KbService {
     private final StorageService storageService;
     private final EmbeddingPort embeddingPort;
     private final ChunkStore chunkStore;
+    private final HybridRetriever hybridRetriever;
     private final KbIndexService indexService;
     private final KbProperties properties;
 
@@ -81,6 +82,7 @@ public class KbService {
                      StorageService storageService,
                      EmbeddingPort embeddingPort,
                      ChunkStore chunkStore,
+                     HybridRetriever hybridRetriever,
                      KbIndexService indexService,
                      KbProperties properties) {
         this.documentRepository = documentRepository;
@@ -89,6 +91,7 @@ public class KbService {
         this.storageService = storageService;
         this.embeddingPort = embeddingPort;
         this.chunkStore = chunkStore;
+        this.hybridRetriever = hybridRetriever;
         this.indexService = indexService;
         this.properties = properties;
     }
@@ -302,8 +305,9 @@ public class KbService {
     /**
      * 纯检索（不走 LLM，docs/03 3.10）。
      *
-     * <p>流程：向量化 query → PG 召回 topK（带元数据过滤）→ 回 MySQL 批量补标题 →
-     * 丢弃已删除/未就绪/已过期的文档 → 按分数截到 finalTopN。
+     * <p>流程：向量化 query → 混合召回（向量 + 全文 + 编号，RRF 融合，带元数据过滤）→
+     * 回 MySQL 批量补标题 → 丢弃已删除/未就绪/已过期的文档 → 按融合分截到 finalTopN。
+     * 返回的 {@code score} 是 RRF 融合分而非余弦（B16b 起）。
      *
      * <p>为什么"补完标题再截断"：若先截断后回填，可能整批都是已删除文档，
      * 结果为空但库里其实还有命中的可见文档。
@@ -324,21 +328,22 @@ public class KbService {
         List<String> docTypes = normalizeDocTypes(filters == null ? null : filters.docType());
 
         float[] queryVector = embeddingPort.embed(request.query());
-        List<ChunkStore.Hit> hits = chunkStore.search(queryVector, docTypes,
+        List<HybridRetriever.HybridHit> hits = hybridRetriever.retrieve(request.query().strip(), queryVector, docTypes,
                 filters == null ? null : filters.supplierCode(),
                 filters == null ? null : filters.categoryCode(),
-                topK, properties.getSimilarityThreshold());
+                topK);
         if (hits.isEmpty()) {
             return new KbSearchResponse(List.of(), elapsedMillis(startNanos));
         }
 
-        List<Long> documentIds = hits.stream().map(ChunkStore.Hit::documentId).distinct().toList();
+        List<Long> documentIds = hits.stream().map(h -> h.chunk().documentId()).distinct().toList();
         Map<Long, KbDocument> documents = documentRepository.findByIdIn(documentIds).stream()
                 .collect(Collectors.toMap(KbDocument::getId, Function.identity()));
         LocalDate today = LocalDate.now();
 
         List<KbSearchResponse.Hit> visible = new ArrayList<>();
-        for (ChunkStore.Hit hit : hits) {
+        for (HybridRetriever.HybridHit hybridHit : hits) {
+            ChunkStore.Hit hit = hybridHit.chunk();
             KbDocument document = documents.get(hit.documentId());
             if (!visible(document, today)) {
                 continue;
@@ -348,7 +353,7 @@ public class KbService {
                     hit.documentId(),
                     document.getTitle(),
                     hit.pageNo(),
-                    round4(hit.score()),
+                    round4(hybridHit.score()),
                     hit.content(),
                     hit.docType(),
                     hit.supplierCode()));

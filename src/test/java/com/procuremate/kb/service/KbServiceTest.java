@@ -33,6 +33,7 @@ import org.springframework.mock.web.MockMultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -81,6 +82,8 @@ class KbServiceTest {
     @Mock
     private ChunkStore chunkStore;
     @Mock
+    private HybridRetriever hybridRetriever;
+    @Mock
     private KbIndexService indexService;
 
     private KbProperties properties;
@@ -93,7 +96,7 @@ class KbServiceTest {
         properties.setFinalTopN(6);
         properties.setSimilarityThreshold(0.15);
         service = new KbService(documentRepository, taskRepository, fileStore, storageService,
-                embeddingPort, chunkStore, indexService, properties);
+                embeddingPort, chunkStore, hybridRetriever, indexService, properties);
     }
 
     // ------------------------------------------------------------ 上传
@@ -318,7 +321,7 @@ class KbServiceTest {
     void searchReturnsEmptyWhenNoHits() {
         when(embeddingPort.available()).thenReturn(true);
         when(embeddingPort.embed(anyString())).thenReturn(vector());
-        when(chunkStore.search(any(), anyList(), isNull(), isNull(), anyInt(), anyDouble()))
+        when(hybridRetriever.retrieve(anyString(), any(), anyList(), isNull(), isNull(), anyInt()))
                 .thenReturn(List.of());
 
         KbSearchResponse response = service.search(new KbSearchRequest("质量异议期", null, null));
@@ -337,12 +340,12 @@ class KbServiceTest {
         KbDocument indexing = document(3L, KbDocStatus.INDEXING);
         KbDocument expired = document(4L, KbDocStatus.READY);
         expired.setValidTo(LocalDate.now().minusDays(1));
-        when(chunkStore.search(any(), anyList(), isNull(), isNull(), anyInt(), anyDouble()))
+        when(hybridRetriever.retrieve(anyString(), any(), anyList(), isNull(), isNull(), anyInt()))
                 .thenReturn(List.of(
-                        hit(11L, 1L, 0.91),
-                        hit(21L, 2L, 0.90),
-                        hit(31L, 3L, 0.89),
-                        hit(41L, 4L, 0.88)));
+                        hybridHit(11L, 1L, 0.91, 0.0328),
+                        hybridHit(21L, 2L, 0.90, 0.0323),
+                        hybridHit(31L, 3L, 0.89, 0.0317),
+                        hybridHit(41L, 4L, 0.88, 0.0313)));
         when(documentRepository.findByIdIn(List.of(1L, 2L, 3L, 4L)))
                 .thenReturn(List.of(ready, deleted, indexing, expired));
 
@@ -351,7 +354,7 @@ class KbServiceTest {
         assertThat(response.hits()).hasSize(1);
         assertThat(response.hits().get(0).documentId()).isEqualTo(1L);
         assertThat(response.hits().get(0).title()).isEqualTo("采购管理办法");
-        assertThat(response.hits().get(0).score()).isEqualTo(0.91);
+        assertThat(response.hits().get(0).score()).isEqualTo(0.0328);
     }
 
     @Test
@@ -359,14 +362,53 @@ class KbServiceTest {
     void searchClampsTopK() {
         when(embeddingPort.available()).thenReturn(true);
         when(embeddingPort.embed(anyString())).thenReturn(vector());
-        when(chunkStore.search(any(), anyList(), isNull(), isNull(), anyInt(), anyDouble()))
+        when(hybridRetriever.retrieve(anyString(), any(), anyList(), isNull(), isNull(), anyInt()))
                 .thenReturn(List.of());
 
         service.search(new KbSearchRequest("违约金", 1000, null));
 
         ArgumentCaptor<Integer> topK = ArgumentCaptor.forClass(Integer.class);
-        verify(chunkStore).search(any(), anyList(), isNull(), isNull(), topK.capture(), anyDouble());
+        verify(hybridRetriever).retrieve(eq("违约金"), any(), anyList(), isNull(), isNull(), topK.capture());
         assertThat(topK.getValue()).isEqualTo(50);
+    }
+
+    @Test
+    @DisplayName("混合召回透传元数据过滤与默认 topK")
+    void searchPassesFiltersToHybridRetriever() {
+        when(embeddingPort.available()).thenReturn(true);
+        when(embeddingPort.embed(anyString())).thenReturn(vector());
+        when(hybridRetriever.retrieve(anyString(), any(), anyList(), any(), any(), anyInt()))
+                .thenReturn(List.of());
+
+        service.search(new KbSearchRequest("质量异议期", null,
+                new KbSearchRequest.Filters(List.of("contract", "policy"), "SUP0001", "MRO")));
+
+        verify(hybridRetriever).retrieve(eq("质量异议期"), any(),
+                eq(List.of("contract", "policy")), eq("SUP0001"), eq("MRO"), eq(20));
+    }
+
+    @Test
+    @DisplayName("融合召回按 RRF 顺序保留，最终截到 finalTopN")
+    void searchKeepsHybridOrderAndTruncatesToFinalTopN() {
+        when(embeddingPort.available()).thenReturn(true);
+        when(embeddingPort.embed(anyString())).thenReturn(vector());
+        List<HybridRetriever.HybridHit> fused = new ArrayList<>();
+        List<KbDocument> documents = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) {
+            fused.add(hybridHit(i, i, 0.5, 0.10 - i * 0.001));
+            documents.add(document((long) i, KbDocStatus.READY));
+        }
+        when(hybridRetriever.retrieve(anyString(), any(), anyList(), isNull(), isNull(), anyInt()))
+                .thenReturn(fused);
+        when(documentRepository.findByIdIn(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L)))
+                .thenReturn(documents);
+
+        KbSearchResponse response = service.search(new KbSearchRequest("违约金", 6, null));
+
+        assertThat(response.hits()).hasSize(6);
+        assertThat(response.hits().get(0).chunkId()).isEqualTo(1L);
+        assertThat(response.hits().get(0).score()).isEqualTo(0.099);
+        assertThat(response.hits().get(5).chunkId()).isEqualTo(6L);
     }
 
     @Test
@@ -436,6 +478,10 @@ class KbServiceTest {
     private static ChunkStore.Hit hit(long chunkId, long documentId, double score) {
         return new ChunkStore.Hit(chunkId, documentId, 0, "正文内容" + chunkId,
                 null, 0, 10, "policy", null, null, score);
+    }
+
+    private static HybridRetriever.HybridHit hybridHit(long chunkId, long documentId, double chunkScore, double rrf) {
+        return new HybridRetriever.HybridHit(hit(chunkId, documentId, chunkScore), 1, null, null, rrf);
     }
 
     private static float[] vector() {

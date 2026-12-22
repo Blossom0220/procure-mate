@@ -13,7 +13,7 @@ public record KbSearchResponse(List<Hit> hits, int took) {
     /**
      * 单条命中。
      *
-     * @param score 余弦相似度，保留 4 位；本地哈希向量的分布与真实模型不可比
+     * @param score RRF 融合分（B16b 起），保留 4 位；不是余弦相似度
      */
     public record Hit(
             Long chunkId,
