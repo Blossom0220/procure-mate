@@ -1,10 +1,13 @@
 package com.procuremate.inbound.api;
 
 import com.procuremate.common.api.Result;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.audit.Audit;
 import com.procuremate.common.security.RequireRole;
 import com.procuremate.common.security.Roles;
 import com.procuremate.inbound.api.dto.ReceiptCreateRequest;
+import com.procuremate.inbound.api.dto.ReceiptListItem;
 import com.procuremate.inbound.api.dto.ReceiptPostView;
 import com.procuremate.inbound.api.dto.ReceiptView;
 import com.procuremate.inbound.service.InboundService;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -29,6 +33,18 @@ public class InboundController {
 
     public InboundController(InboundService inboundService) {
         this.inboundService = inboundService;
+    }
+
+    @GetMapping
+    @RequireRole({Roles.ADMIN, Roles.WAREHOUSE})
+    public Result<PageResult<ReceiptListItem>> list(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long poId,
+            @RequestParam(required = false) String warehouseCode,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return Result.ok(inboundService.list(status, poId, warehouseCode, keyword, PageQuery.of(page, size)));
     }
 
     @PostMapping

@@ -5,6 +5,8 @@
 
 | 日期 | 问题 | 选择 | 理由 |
 |---|---|---|---|
+| 2026-12-22 | 收货与库存页面需要列表入口，但 `docs/03` 3.8 只有按 id 详情 | 新增只读 `GET /inbound/receipts`（`status`、`keyword` 对单号模糊、`warehouseCode`、`poId`、`page`/`size` 分页，按 `createdAt` 降序、`id` 降序）；返回 `ReceiptListItem`（含 `poNo`、供应商编码/名称、`lineCount`，不含明细）；仅 `ADMIN`/`WAREHOUSE` | 与 `GET /sourcing/rfqs`、`GET /po/orders` 的列表口径一致；列表一屏多行，逐条拼明细会变成 N+1，行数给出 `lineCount`，明细走详情端点；只读查询，不影响过账状态机 |
+| 2026-12-22 | 前端「收货与库存」页签如何组织 / 权限如何呈现 | 一个页面三个页签：收货单（建草稿、详情抽屉、过账）、库存余额（含低安全库存筛选与 ADMIN 重建库存）、库存流水；`ADMIN/WAREHOUSE` 才显示新建与过账，其他角色只读并给出提示；新建收货单只能从 `APPROVED`/`PARTIAL_RECEIVED` 的订单选择，按 `qty-receivedQty` 限制本次收货数量 | 三个端点组同属 `inbound/inventory` 契约（docs/03 3.8），放同一页减少导航层级；前端在提交前做「合格+不合格=收货数」「不超过剩余可收」的预校验，减少无谓的 60004/60001 往返；最终仍以服务端校验为准 |
 | 2026-12-22 | `POST /kb/search` 在混合检索接入后 `score` 怎么取值 | 对外 `score` 改为 RRF 融合分（`round4`，0<score<0.1，k=60、权重 向量1/全文1/编号2），不再等于余弦相似度；可见性过滤、MySQL 标题回填与 `finalTopN` 截断仍留在 `KbService`；docTypes/supplierCode/categoryCode 透传到三路召回 | B16a 已预留该切换并记 DECISIONS；统一 score 语义，避免同一响应里混着余弦、`ts_rank_cd` 与常量 1.0；可见性单点把关，防止混合路径泄漏软删/过期文档 |
 | 2026-12-22 | 向量化不可用时混合检索要不要退化为纯全文/编号召回 | 仍抛 `80002`（INDEX_FAILED），不静默退化；`docs/07` 契约与既有 `verify-b10` 对 80002 的断言不变；纯全文/编号退化留待后续 | 静默改变对外行为会让前端难以察觉索引能力失效；`local-hash` 默认常开，保持既有错误语义最一致 |
 | 2026-12-20 | 前端需要浏览询价单，但 `docs/03` 3.6 只有详情没有列表 | 新增只读 `GET /sourcing/rfqs`（`prId` 等值、`status` 等值、`keyword` 对单号模糊，`page`/`size` 分页，按 `createdAt` 降序、`id` 降序）；返回轻量汇总 `RfqListItem`（含 `prNo`、供应商、行数/报价数/定标数），批量查询避免 N+1；不改既有 6 个端点 | 前端询价比价页需要列表入口，原契约只有按 id 详情无法发现数据；复用 PR/PO 列表的分页与过滤口径；只读查询不触发模型、不影响定标/关闭状态机 |

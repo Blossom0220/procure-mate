@@ -1,6 +1,8 @@
 package com.procuremate.inbound.infra;
 
 import com.procuremate.inbound.domain.IbReceipt;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -28,4 +30,19 @@ public interface IbReceiptRepository extends JpaRepository<IbReceipt, Long> {
     List<IbReceipt> findByPoIdAndStatus(Long poId, String status);
 
     List<IbReceipt> findByPoIdInAndStatus(List<Long> poIds, String status);
+
+    /** 收货单列表（配套前端，过滤项均可空；keyword 已是 {@code %kw%} 小写形态）。 */
+    @Query("""
+            select r from IbReceipt r
+            where (:status is null or r.status = :status)
+              and (:poId is null or r.poId = :poId)
+              and (:warehouseCode is null or r.warehouseCode = :warehouseCode)
+              and (:keyword is null or lower(r.no) like :keyword)
+            order by r.createdAt desc, r.id desc
+            """)
+    Page<IbReceipt> search(@Param("status") String status,
+                           @Param("poId") Long poId,
+                           @Param("warehouseCode") String warehouseCode,
+                           @Param("keyword") String keyword,
+                           Pageable pageable);
 }

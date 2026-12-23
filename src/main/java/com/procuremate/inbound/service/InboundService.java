@@ -1,9 +1,12 @@
 package com.procuremate.inbound.service;
 
 import com.procuremate.common.api.Money;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.inbound.api.dto.ReceiptCreateRequest;
+import com.procuremate.inbound.api.dto.ReceiptListItem;
 import com.procuremate.inbound.api.dto.ReceiptPostView;
 import com.procuremate.inbound.api.dto.ReceiptView;
 import com.procuremate.inbound.domain.IbReceipt;
@@ -21,6 +24,8 @@ import com.procuremate.po.domain.PoOrder;
 import com.procuremate.po.domain.PoStatus;
 import com.procuremate.po.infra.PoLineRepository;
 import com.procuremate.po.infra.PoOrderRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,8 +35,10 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -158,6 +165,71 @@ public class InboundService {
 
     // ------------------------------------------------------------------ 详情
 
+    /**
+     * 收货单列表（配套前端：docs/DECISIONS.md 2026-12-22 条目）。
+     *
+     * <p>一次批量取订单与明细行数，避免列表变成 N+1；供应商名逐家查询但按编码去重。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<ReceiptListItem> list(String status, Long poId, String warehouseCode, String keyword,
+                                             PageQuery query) {
+        String normalizedStatus = blankToNull(status);
+        if (normalizedStatus != null) {
+            normalizedStatus = normalizedStatus.toUpperCase();
+        }
+        String normalizedKeyword = blankToNull(keyword);
+        if (normalizedKeyword != null) {
+            normalizedKeyword = "%" + normalizedKeyword.toLowerCase() + "%";
+        }
+        Page<IbReceipt> page = receiptRepository.search(normalizedStatus, poId, blankToNull(warehouseCode),
+                normalizedKeyword, PageRequest.of(query.page() - 1, query.size()));
+        List<IbReceipt> receipts = page.getContent();
+        if (receipts.isEmpty()) {
+            return PageResult.of(List.of(), page.getTotalElements(), query.page(), query.size());
+        }
+
+        List<Long> poIds = receipts.stream().map(IbReceipt::getPoId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, PoOrder> orders = orderRepository.findAllById(poIds).stream()
+                .collect(Collectors.toMap(PoOrder::getId, Function.identity(), (a, b) -> a));
+
+        Map<Long, Long> lineCounts = lineRepository
+                .findByReceiptIdInOrderByReceiptIdAscLineNoAsc(receipts.stream().map(IbReceipt::getId).toList())
+                .stream()
+                .collect(Collectors.groupingBy(IbReceiptLine::getReceiptId, Collectors.counting()));
+
+        Map<String, String> supplierNames = new LinkedHashMap<>();
+        List<ReceiptListItem> items = new ArrayList<>();
+        for (IbReceipt receipt : receipts) {
+            PoOrder order = orders.get(receipt.getPoId());
+            String supplierCode = order == null ? null : order.getSupplierCode();
+            String supplierName = null;
+            if (supplierCode != null) {
+                supplierName = supplierNames.computeIfAbsent(supplierCode, code -> {
+                    try {
+                        return mdmService.supplier(code).name();
+                    } catch (RuntimeException ignored) {
+                        return null;
+                    }
+                });
+            }
+            items.add(new ReceiptListItem(
+                    receipt.getId(),
+                    receipt.getNo(),
+                    receipt.getPoId(),
+                    order == null ? null : order.getNo(),
+                    supplierCode,
+                    supplierName,
+                    receipt.getWarehouseCode(),
+                    receipt.getStatus(),
+                    receipt.getReceivedAt(),
+                    receipt.getRemark(),
+                    lineCounts.getOrDefault(receipt.getId(), 0L),
+                    receipt.getCreatedBy(),
+                    receipt.getCreatedAt()));
+        }
+        return PageResult.of(items, page.getTotalElements(), query.page(), query.size());
+    }
+
     @Transactional(readOnly = true)
     public ReceiptView detail(Long id) {
         IbReceipt receipt = requireReceipt(id);
@@ -281,6 +353,10 @@ public class InboundService {
 
     private static String normalizeWarehouse(String warehouseCode) {
         return warehouseCode == null || warehouseCode.isBlank() ? DEFAULT_WAREHOUSE : warehouseCode.strip();
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private static String truncate(String value, int max) {

@@ -2,7 +2,10 @@ package com.procuremate.inbound.service;
 
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.inbound.api.dto.ReceiptCreateRequest;
+import com.procuremate.inbound.api.dto.ReceiptListItem;
 import com.procuremate.inbound.api.dto.ReceiptPostView;
 import com.procuremate.inbound.api.dto.ReceiptView;
 import com.procuremate.inbound.domain.IbReceipt;
@@ -29,6 +32,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -43,6 +50,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -405,6 +413,75 @@ class InboundServiceTest {
 
     // ------------------------------------------------------------------ 夹具
 
+    // ------------------------------------------------------------------ 列表
+
+    @Test
+    @DisplayName("列表：空页直接返回，不查订单 / 明细 / 供应商")
+    void listEmptyPageSkipsLookups() {
+        when(receiptRepository.search(isNull(), isNull(), isNull(), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+        PageResult<ReceiptListItem> result = inboundService.list(null, null, null, null, PageQuery.of(1, 10));
+
+        assertThat(result.items()).isEmpty();
+        assertThat(result.total()).isZero();
+        assertThat(result.page()).isEqualTo(1);
+        verifyNoInteractions(orderRepository, lineRepository, mdmService);
+    }
+
+    @Test
+    @DisplayName("列表：组装订单号 / 供应商名 / 明细行数，同供应商只查一次")
+    void listBuildsItemsWithPoSupplierAndLineCount() {
+        IbReceipt draft = receipt(401L, "GR2026120001", ReceiptStatus.DRAFT, 301L);
+        draft.setCreatedBy("wh01");
+        IbReceipt posted = receipt(402L, "GR2026120002", ReceiptStatus.POSTED, 302L);
+        posted.setCreatedBy("wh01");
+        when(receiptRepository.search(isNull(), isNull(), isNull(), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(draft, posted), PageRequest.of(0, 10), 2));
+        PoOrder order302 = order(302L, PoStatus.APPROVED);
+        when(orderRepository.findAllById(List.of(301L, 302L))).thenReturn(List.of(order(301L, PoStatus.APPROVED), order302));
+        when(lineRepository.findByReceiptIdInOrderByReceiptIdAscLineNoAsc(List.of(401L, 402L))).thenReturn(List.of(
+                rline(5001L, 1, 1001L, 1L, "10", "10", "0"),
+                rline(5002L, 2, 1002L, 2L, "5", "5", "0"),
+                rlineForReceipt(5003L, 402L, 1, 1001L, 1L, "60", "58", "2")));
+        when(mdmService.supplier("SUP0001")).thenReturn(
+                new SupplierView(1L, "SUP0001", "华强电子", null, null, 30, 7, new BigDecimal("4.5"), true, List.of()));
+
+        PageResult<ReceiptListItem> result = inboundService.list(null, null, null, null, PageQuery.of(1, 10));
+
+        assertThat(result.total()).isEqualTo(2);
+        assertThat(result.items()).hasSize(2);
+        ReceiptListItem first = result.items().get(0);
+        assertThat(first.no()).isEqualTo("GR2026120001");
+        assertThat(first.status()).isEqualTo(ReceiptStatus.DRAFT);
+        assertThat(first.poNo()).isEqualTo("PO2026120001");
+        assertThat(first.supplierName()).isEqualTo("华强电子");
+        assertThat(first.lineCount()).isEqualTo(2);
+        assertThat(first.createdBy()).isEqualTo("wh01");
+        ReceiptListItem second = result.items().get(1);
+        assertThat(second.no()).isEqualTo("GR2026120002");
+        assertThat(second.lineCount()).isEqualTo(1);
+        verify(mdmService, times(1)).supplier("SUP0001");
+    }
+
+    @Test
+    @DisplayName("列表：状态大写、关键字包 % 小写、页码偏移与筛选透传")
+    void listNormalizesFiltersAndPaging() {
+        ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+        when(receiptRepository.search(eq("POSTED"), eq(301L), eq("WH01"), eq("%gr2026%"), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 5), 7));
+
+        PageResult<ReceiptListItem> result = inboundService.list(" posted ", 301L, " WH01 ", " GR2026 ",
+                PageQuery.of(2, 5));
+
+        verify(receiptRepository).search(eq("POSTED"), eq(301L), eq("WH01"), eq("%gr2026%"), pageable.capture());
+        assertThat(pageable.getValue().getPageNumber()).isEqualTo(1);
+        assertThat(pageable.getValue().getPageSize()).isEqualTo(5);
+        assertThat(result.page()).isEqualTo(2);
+        assertThat(result.size()).isEqualTo(5);
+        assertThat(result.total()).isEqualTo(7);
+    }
+
     private void stubReceivableOrder() {
         when(orderRepository.findById(301L)).thenReturn(Optional.of(order(301L, PoStatus.APPROVED)));
         when(poLineRepository.findByPoIdOrderByLineNoAsc(301L)).thenReturn(List.of(
@@ -476,6 +553,13 @@ class InboundServiceTest {
         line.setQty(new BigDecimal(qty));
         line.setQualifiedQty(new BigDecimal(qualified));
         line.setRejectQty(new BigDecimal(reject));
+        return line;
+    }
+
+    private IbReceiptLine rlineForReceipt(Long id, Long receiptId, int lineNo, Long poLineId, Long itemId,
+                                          String qty, String qualified, String reject) {
+        IbReceiptLine line = rline(id, lineNo, poLineId, itemId, qty, qualified, reject);
+        line.setReceiptId(receiptId);
         return line;
     }
 
