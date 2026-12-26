@@ -1,6 +1,8 @@
 package com.procuremate.settlement.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
 import com.procuremate.mdm.api.dto.SupplierView;
@@ -12,6 +14,7 @@ import com.procuremate.po.domain.PoStatus;
 import com.procuremate.po.infra.PoLineRepository;
 import com.procuremate.po.infra.PoOrderRepository;
 import com.procuremate.settlement.api.dto.InvoiceRegisterRequest;
+import com.procuremate.settlement.api.dto.InvoiceListItem;
 import com.procuremate.settlement.api.dto.InvoiceView;
 import com.procuremate.settlement.api.dto.MatchDiffView;
 import com.procuremate.settlement.api.dto.MatchView;
@@ -28,11 +31,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -319,6 +325,104 @@ class SettlementServiceTest {
     }
 
     // ------------------------------------------------------------------ 夹具
+
+    // ------------------------------------------------------------------ 列表
+
+    @Test
+    @DisplayName("列表：空页直接返回，不再查订单/匹配结果")
+    void listEmptyPageSkipsRelatedQueries() {
+        when(invoiceRepository.search(null, null, null, null, PageRequest.of(0, 10)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 10), 0));
+
+        PageResult<InvoiceListItem> page = service().list(null, null, null, null, PageQuery.of(1, 10));
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.total()).isZero();
+        assertThat(page.page()).isEqualTo(1);
+        assertThat(page.size()).isEqualTo(10);
+        verify(orderRepository, never()).findAllById(any());
+        verify(matchRepository, never()).findByInvoiceIdInOrderByIdDesc(any());
+    }
+
+    @Test
+    @DisplayName("列表：批量带出订单号、供应商名与最近一次匹配结果，金额口径与详情一致")
+    void listAssemblesBatchFieldsAndLatestMatch() {
+        StInvoice first = invoice(501L, 301L, "3240.0000", "324.0000", InvoiceStatus.MATCHED);
+        first.setInvoiceNo("04412001");
+        first.setCreatedAt(LocalDateTime.of(2026, 12, 25, 10, 0));
+        StInvoice second = invoice(502L, 302L, "100.0000", "0.0000", InvoiceStatus.REGISTERED);
+        second.setSupplierCode("SUP0002");
+        second.setCreatedAt(LocalDateTime.of(2026, 12, 24, 9, 0));
+
+        PoOrder order1 = order("PO2026120001", 3240, "SUP0001");
+        PoOrder order2 = order("PO2026120002", 100, "SUP0002");
+        order2.setId(302L);
+        StMatchResult older = new StMatchResult();
+        older.setId(1L);
+        older.setInvoiceId(501L);
+        older.setPoId(301L);
+        older.setResult(MatchResult.QTY_DIFF);
+        older.setCreatedAt(LocalDateTime.of(2026, 12, 25, 10, 30));
+        StMatchResult latest = new StMatchResult();
+        latest.setId(2L);
+        latest.setInvoiceId(501L);
+        latest.setPoId(301L);
+        latest.setResult(MatchResult.MATCHED);
+        latest.setCreatedAt(LocalDateTime.of(2026, 12, 25, 11, 0));
+
+        when(invoiceRepository.search(null, null, null, null, PageRequest.of(0, 10)))
+                .thenReturn(new PageImpl<>(List.of(first, second), PageRequest.of(0, 10), 2));
+        when(orderRepository.findAllById(any())).thenReturn(List.of(order1, order2));
+        when(matchRepository.findByInvoiceIdInOrderByIdDesc(any())).thenReturn(List.of(latest, older));
+        SettlementService service = service();
+        when(mdmService.supplier("SUP0001"))
+                .thenReturn(new SupplierView(1L, "SUP0001", "深圳华创电子", null, null, 30, 7,
+                        new BigDecimal("4.5"), true, List.of()));
+        when(mdmService.supplier("SUP0002"))
+                .thenReturn(new SupplierView(2L, "SUP0002", "华强电子", null, null, 30, 7,
+                        new BigDecimal("4.0"), true, List.of()));
+
+        PageResult<InvoiceListItem> page = service.list(null, null, null, null, PageQuery.of(1, 10));
+
+        assertThat(page.total()).isEqualTo(2);
+        assertThat(page.items()).hasSize(2);
+        InvoiceListItem item = page.items().get(0);
+        assertThat(item.id()).isEqualTo(501L);
+        assertThat(item.no()).isEqualTo("INV202612000501");
+        assertThat(item.invoiceNo()).isEqualTo("04412001");
+        assertThat(item.poNo()).isEqualTo("PO2026120001");
+        assertThat(item.supplierName()).isEqualTo("深圳华创电子");
+        assertThat(item.amount()).isEqualByComparingTo("3240");
+        assertThat(item.taxAmount()).isEqualByComparingTo("324");
+        assertThat(item.netAmount()).isEqualByComparingTo("2916");
+        assertThat(item.status()).isEqualTo("MATCHED");
+        assertThat(item.matchResult()).isEqualTo("MATCHED");
+        assertThat(item.matchedAt()).isEqualTo(LocalDateTime.of(2026, 12, 25, 11, 0));
+
+        InvoiceListItem secondItem = page.items().get(1);
+        assertThat(secondItem.poNo()).isEqualTo("PO2026120002");
+        assertThat(secondItem.supplierName()).isEqualTo("华强电子");
+        assertThat(secondItem.matchResult()).isNull();
+        assertThat(secondItem.matchedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("列表：状态与关键字归一化后透传（大写状态、小写 %关键字%），非法状态 → 10001")
+    void listNormalizesFiltersAndRejectsInvalidStatus() {
+        when(invoiceRepository.search(InvoiceStatus.MISMATCH, 301L, "SUP0001", "%0441%",
+                PageRequest.of(0, 20)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
+
+        PageResult<InvoiceListItem> page = service().list(" mismatch ", 301L, " SUP0001 ", " 0441 ",
+                PageQuery.of(null, null));
+        assertThat(page.items()).isEmpty();
+        assertThat(page.page()).isEqualTo(1);
+        assertThat(page.size()).isEqualTo(20);
+
+        assertThatThrownBy(() -> service().list("UNKNOWN", null, null, null, PageQuery.of(1, 10)))
+                .isInstanceOf(BizException.class)
+                .satisfies(e -> assertThat(((BizException) e).getErrorCode()).isEqualTo(ErrorCode.PARAM_INVALID));
+    }
 
     private InvoiceRegisterRequest request(Long poId, String amount, String tax) {
         return new InvoiceRegisterRequest(poId, new BigDecimal(amount), new BigDecimal(tax),

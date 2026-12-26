@@ -2,6 +2,8 @@ package com.procuremate.settlement.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.api.Money;
 import com.procuremate.common.error.BizException;
 import com.procuremate.common.error.ErrorCode;
@@ -16,6 +18,7 @@ import com.procuremate.po.domain.PoStatus;
 import com.procuremate.po.infra.PoLineRepository;
 import com.procuremate.po.infra.PoOrderRepository;
 import com.procuremate.settlement.api.dto.InvoiceRegisterRequest;
+import com.procuremate.settlement.api.dto.InvoiceListItem;
 import com.procuremate.settlement.api.dto.InvoiceView;
 import com.procuremate.settlement.api.dto.MatchDiffView;
 import com.procuremate.settlement.api.dto.MatchView;
@@ -27,6 +30,8 @@ import com.procuremate.settlement.domain.StMatchResult;
 import com.procuremate.settlement.infra.StInvoiceRepository;
 import com.procuremate.settlement.infra.StMatchResultRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,8 +41,10 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -140,6 +147,72 @@ public class SettlementService {
     }
 
     // ------------------------------------------------------------------ 查询
+
+    /**
+     * 发票列表（前端配套端点）。过滤项均可空，按创建时间倒序、id 倒序；
+     * 批量取订单、供应商名称与最近匹配结果，避免 N+1。
+     */
+    @Transactional(readOnly = true)
+    public PageResult<InvoiceListItem> list(String status, Long poId, String supplierCode,
+                                             String keyword, PageQuery query) {
+        InvoiceStatus statusFilter = parseStatus(status);
+        String normalizedSupplier = blankToNull(supplierCode);
+        String normalizedKeyword = blankToNull(keyword);
+        if (normalizedKeyword != null) {
+            normalizedKeyword = "%" + normalizedKeyword.toLowerCase() + "%";
+        }
+        Page<StInvoice> page = invoiceRepository.search(statusFilter, poId, normalizedSupplier,
+                normalizedKeyword, PageRequest.of(query.page() - 1, query.size()));
+        List<StInvoice> invoices = page.getContent();
+        if (invoices.isEmpty()) {
+            return PageResult.of(List.of(), page.getTotalElements(), query.page(), query.size());
+        }
+
+        List<Long> poIds = invoices.stream().map(StInvoice::getPoId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, PoOrder> orders = orderRepository.findAllById(poIds).stream()
+                .collect(Collectors.toMap(PoOrder::getId, Function.identity(), (a, b) -> a));
+
+        Map<Long, StMatchResult> latestMatches = new HashMap<>();
+        matchRepository.findByInvoiceIdInOrderByIdDesc(
+                        invoices.stream().map(StInvoice::getId).toList())
+                .forEach(record -> latestMatches.putIfAbsent(record.getInvoiceId(), record));
+
+        Map<String, String> supplierNames = new LinkedHashMap<>();
+        List<InvoiceListItem> items = new ArrayList<>();
+        for (StInvoice invoice : invoices) {
+            PoOrder order = orders.get(invoice.getPoId());
+            String code = invoice.getSupplierCode();
+            String supplierName = null;
+            if (code != null) {
+                supplierName = supplierNames.computeIfAbsent(code, c -> {
+                    try {
+                        SupplierView supplier = mdmService.supplier(c);
+                        return supplier == null ? null : supplier.name();
+                    } catch (RuntimeException ignored) {
+                        return null;
+                    }
+                });
+            }
+            StMatchResult match = latestMatches.get(invoice.getId());
+            items.add(new InvoiceListItem(
+                    invoice.getId(),
+                    invoice.getNo(),
+                    invoice.getInvoiceNo(),
+                    invoice.getPoId(),
+                    order == null ? null : order.getNo(),
+                    code,
+                    supplierName,
+                    Money.of(invoice.getAmount()),
+                    Money.of(invoice.getTaxAmount()),
+                    netAmount(invoice.getAmount(), invoice.getTaxAmount()),
+                    invoice.getInvoiceDate(),
+                    invoice.getStatus().name(),
+                    match == null ? null : match.getResult().name(),
+                    match == null ? null : match.getCreatedAt(),
+                    invoice.getCreatedAt()));
+        }
+        return PageResult.of(items, page.getTotalElements(), query.page(), query.size());
+    }
 
     public InvoiceView detail(Long id) {
         StInvoice invoice = requireInvoice(id);
@@ -344,6 +417,27 @@ public class SettlementService {
     private StInvoice requireInvoice(Long id) {
         return invoiceRepository.findById(id)
                 .orElseThrow(() -> new BizException(ErrorCode.NOT_FOUND, "发票不存在：" + id, Map.of("invoiceId", id)));
+    }
+
+    private InvoiceStatus parseStatus(String status) {
+        String normalized = blankToNull(status);
+        if (normalized == null) {
+            return null;
+        }
+        try {
+            return InvoiceStatus.valueOf(normalized.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "非法发票状态：" + status + "，可选 REGISTERED/MATCHED/MISMATCH/PAID", null);
+        }
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.strip();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String truncate(String value, int max) {

@@ -1,10 +1,13 @@
 package com.procuremate.settlement.api;
 
+import com.procuremate.common.api.PageQuery;
+import com.procuremate.common.api.PageResult;
 import com.procuremate.common.api.Result;
 import com.procuremate.common.audit.Audit;
 import com.procuremate.common.security.RequireRole;
 import com.procuremate.common.security.Roles;
 import com.procuremate.settlement.api.dto.InvoiceRegisterRequest;
+import com.procuremate.settlement.api.dto.InvoiceListItem;
 import com.procuremate.settlement.api.dto.InvoiceView;
 import com.procuremate.settlement.api.dto.MatchView;
 import com.procuremate.settlement.service.SettlementService;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -29,6 +33,18 @@ public class SettlementController {
 
     public SettlementController(SettlementService settlementService) {
         this.settlementService = settlementService;
+    }
+
+    @GetMapping
+    public Result<PageResult<InvoiceListItem>> list(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long poId,
+            @RequestParam(required = false) String supplierCode,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return Result.ok(settlementService.list(status, poId, supplierCode, keyword,
+                PageQuery.of(page, size)));
     }
 
     @PostMapping
